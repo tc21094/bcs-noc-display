@@ -4,6 +4,8 @@ Turns an Intel Mac mini running Ubuntu 26.04 into a BCS NOC dashboard display, a
 
 ![Boot splash](docs/preview_static.png)
 
+The boot menu (GRUB) uses the same picture. Ubuntu keeps that menu hidden on a single-system Mac, so you'll normally only see it if you tap Esc as the display starts; to show it for a few seconds every boot, set `GRUB_TIMEOUT_STYLE=menu` and `GRUB_TIMEOUT=3` in `/etc/default/grub` and run `sudo update-grub`.
+
 ## Set up a display
 
 On the mini, with wired Ethernet plugged in, logged in as the account that should auto-login:
@@ -17,7 +19,7 @@ Then `sudo systemctl reboot -i` (plain `sudo reboot` is blocked while the deskto
 What it does:
 
 - Installs the Broadcom Wi-Fi driver (skipped if there's no Broadcom card or it already works)
-- Installs the animated BCS NOC boot splash and a 4K desktop wallpaper
+- Installs the animated BCS NOC boot splash and a matching boot menu, both in the interlude's style on black: the B with its glow, the network lanes racing in, data pulses sparking at the break, BCS NOC and the sweeping bar (restarts and shutdowns say so under the bar). Also a 4K desktop wallpaper
 - With `--url`: auto-login, fullscreen Chrome on the dashboard, no screen blanking/lock/sleep, update and crash popups silenced, SSH, auto power-on after an outage, nightly 4 AM reboot, the BCS NOC interlude (below), and the `kiosk` / `noc` control commands
 
 | Option | Effect |
@@ -27,7 +29,7 @@ What it does:
 | `--interlude MIN` | Play the BCS NOC interlude every MIN minutes (default 30, `0` = off) |
 | `--user NAME` | Account that auto-logs in (default: whoever ran sudo) |
 | `--no-wifi` | Skip the Broadcom driver |
-| `--no-splash` | Skip the boot splash and wallpaper |
+| `--no-splash` | Skip the boot splash, boot menu theme and wallpaper |
 | `--reboot` | Reboot when finished |
 | `--gestures` | Camera gesture control on this display (see below) |
 | `--airplay` | AirPlay wall receiver and player (see below) |

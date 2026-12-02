@@ -8,7 +8,7 @@ cat trace_data.script logic.script > theme/bcs-noc.script
 cat > theme/bcs-noc.plymouth <<'P'
 [Plymouth Theme]
 Name=BCS NOC
-Description=BCS NOC boot splash - logo with animated circuit traces
+Description=BCS NOC boot splash - the NOC interlude on black
 ModuleName=script
 
 [script]

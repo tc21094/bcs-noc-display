@@ -1,16 +1,17 @@
 // ---------------------------------------------------------------------------
 // BCS NOC boot splash  (Plymouth script theme)
-// Circuit traces draw outward from the logo, then data pulses run along them.
+// The dashboard interlude on black: the B with its glow, network lanes racing in from
+// three sides, data pulses running in along them and sparking at the break, the red
+// inner pins, BCS NOC rising in and the sweeping bar.
 // Everything is authored in a 1920x1080 space and scaled to the screen.
-// Timing follows the real clock, so a slow machine (e.g. a 4K TV with no GPU
-// help this early in boot) drops frames instead of playing in slow motion.
+// Timing follows the real clock, so a slow machine (e.g. a 4K TV with no GPU help this
+// early in boot) drops frames instead of playing in slow motion.
 // ---------------------------------------------------------------------------
 
 global.FPS = 50;
-global.frame = 0;
 global.clock = 0;          // animation clock, seconds
 global.dtime = 0;
-global.dur_now = -1;   // real elapsed time from Plymouth's progress callback
+global.dur_now = -1;       // real elapsed time from Plymouth's progress callback
 global.dur0 = -1;
 
 global.SW = Window.GetWidth();
@@ -19,8 +20,8 @@ global.S = Math.Min(global.SW / 1920, global.SH / 1080);
 global.OX = (global.SW - 1920 * global.S) / 2;
 global.OY = (global.SH - 1080 * global.S) / 2;
 
-Window.SetBackgroundTopColor(0.027, 0.051, 0.110);
-Window.SetBackgroundBottomColor(0.008, 0.020, 0.047);
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
 
 fun Load(name) {
     f = global.S;
@@ -38,6 +39,12 @@ fun Load(name) {
     return img;
 }
 
+fun Load1(name) {          // 1x art scaled to the screen (soft gradients that don't need a 2x copy)
+    img = Image(name);
+    if (global.S < 0.995 || global.S > 1.005) img = img.Scale(Math.Max(1, Math.Int(img.GetWidth() * global.S + 0.5)), Math.Max(1, Math.Int(img.GetHeight() * global.S + 0.5)));
+    return img;
+}
+
 fun PX(x) { return global.OX + x * global.S; }
 fun PY(y) { return global.OY + y * global.S; }
 
@@ -47,258 +54,461 @@ fun Clamp01(v) {
     return v;
 }
 
-fun Ease(v) {
+fun Ease(v) {             // cubic in-out, as the interlude
     v = Clamp01(v);
-    return v * v * (3 - 2 * v);
+    if (v < 0.5) return 4 * v * v * v;
+    u = 2 - 2 * v;
+    return 1 - u * u * u / 2;
 }
 
-// point on trace i at arc length s  -> returns hash with .x .y (design space)
-fun PointAt(i, s) {
-    t = global.tr[i];
-    k = 0;
-    while (k < t.np - 2 && s > t.ps[k + 1]) k++;
-    seg = t.ps[k + 1] - t.ps[k];
+fun Rise(v) {             // fast out, slow settle
+    v = Clamp01(v);
+    u = 1 - v;
+    return 1 - u * u * u * u;
+}
+
+fun Rnd(a, b) { return a + Math.Random() * (b - a); }
+
+fun Q(v, n) { return Math.Int(v * n + 0.5) / n; }   // quantise an opacity: repaint only on visible steps
+
+// point on lane i at arc length s, searching from segment k  -> .x .y .k .o (direction) .v (visibility)
+fun At(i, s, k) {
+    l = global.ln[i];
+    if (k < 0) k = 0;
+    while (k > 0 && s < l.ps[k]) k--;
+    while (k < l.n - 2 && s > l.ps[k + 1]) k++;
+    seg = l.ps[k + 1] - l.ps[k];
     f = 0;
-    if (seg > 0) f = (s - t.ps[k]) / seg;
-    f = Clamp01(f);
-    p.x = t.px[k] + (t.px[k + 1] - t.px[k]) * f;
-    p.y = t.py[k] + (t.py[k + 1] - t.py[k]) * f;
+    if (seg > 0) f = Clamp01((s - l.ps[k]) / seg);
+    p.x = l.px[k] + (l.px[k + 1] - l.px[k]) * f;
+    p.y = l.py[k] + (l.py[k + 1] - l.py[k]) * f;
+    p.v = l.pv[k] + (l.pv[k + 1] - l.pv[k]) * f;
+    p.o = l.po[k];
+    p.k = k;
     return p;
 }
 
-// ------------------------------------------------------------------ static art
-global.bg_spr = Sprite(Load("bg_circuit.png"));
-global.bg_spr.SetPosition(PX(0), PY(0), 1);
-global.bg_spr.SetOpacity(1);
-
-global.glow_spr = Sprite(Load("logo_glow.png"));
-global.glow_spr.SetPosition(PX(global.GLOW_X), PY(global.GLOW_Y), 5);
-global.glow_spr.SetOpacity(0);
-global.glow_op = -1;
-
-global.logo_spr = Sprite(Load("logo.png"));
-global.logo_spr.SetPosition(PX(global.LOGO_X), PY(global.LOGO_Y), 10);
-global.logo_spr.SetOpacity(0);
-global.logo_done = 0;
-
-global.text_spr = Sprite(Load("text.png"));
-global.text_spr.SetPosition(PX(global.TEXT_X), PY(global.TEXT_Y + 14), 10);
-global.text_spr.SetOpacity(0);
-global.text_done = 0;
-
-global.track_spr = Sprite(Load("bar_track.png"));
-global.track_spr.SetPosition(PX(global.BAR_X), PY(global.BAR_Y), 10);
-global.track_spr.SetOpacity(0);
-
-global.fill_src = Image("bar_fill.png");
-global.fill_h = Math.Max(1, Math.Int(3 * global.S + 0.5));
-global.fill_spr = Sprite();
-global.fill_spr.SetPosition(PX(global.BAR_X), PY(global.BAR_Y), 11);
-global.fill_spr.SetOpacity(0);
-global.progress_target = 0;
-global.progress_shown = 0;
-global.fill_w_drawn = -1;
-
-// ------------------------------------------------------------------ traces
-global.img_head_b = Load("pulse_blue.png");
-global.img_head_r = Load("pulse_red.png");
-global.img_tail_b = Load("tail_blue.png");
-global.img_tail_r = Load("tail_red.png");
-global.img_flash = Load("flash.png");
-global.HEAD_OFF = 20 * global.S;
-global.TAIL_OFF = 11 * global.S;
-global.FLASH_OFF = 32 * global.S;
-
-for (i = 0; i < global.NT; i++) {
-    for (j = 0; j < global.tr[i].nc; j++) {
-        global.tr[i].spr[j] = Sprite(Load(global.tr[i].cf[j]));
-        global.tr[i].spr[j].SetPosition(PX(global.tr[i].cx[j]), PY(global.tr[i].cy[j]), 3);
-        global.tr[i].spr[j].SetOpacity(0);
-    }
-    global.tr[i].head = Sprite(global.img_head_b);
-    global.tr[i].head.SetOpacity(0);
-    global.tr[i].head.SetZ(8);
-    global.tr[i].fl = Sprite(global.img_flash);
-    global.tr[i].fl.SetOpacity(0);
-    global.tr[i].fl.SetZ(8);
-    global.tr[i].flop = 0;
-    global.tr[i].state = 0;      // 0 waiting, 1 drawing, 2 done
-}
-global.traces_left = global.NT;
-
-// ------------------------------------------------------------------ data pulses
-global.NP = 9;
-for (k = 0; k < global.NP; k++) {
-    global.pu[k].head = Sprite(global.img_head_b);
-    global.pu[k].t1 = Sprite(global.img_tail_b);
-    global.pu[k].t2 = Sprite(global.img_tail_b);
-    global.pu[k].fl = Sprite(global.img_flash);
-    global.pu[k].head.SetZ(8); global.pu[k].t1.SetZ(7); global.pu[k].t2.SetZ(7); global.pu[k].fl.SetZ(8);
-    global.pu[k].head.SetOpacity(0); global.pu[k].t1.SetOpacity(0); global.pu[k].t2.SetOpacity(0); global.pu[k].fl.SetOpacity(0);
-    global.pu[k].active = 0;
-    global.pu[k].wait = k * 0.18 + Math.Random() * 0.4;
-    global.pu[k].flop = 0;
-}
-
-fun PlaceAt(spr, x, y, off) {
+fun Place(spr, x, y, off) {
     spr.SetX(PX(x) - off);
     spr.SetY(PY(y) - off);
 }
 
-fun SpawnPulse(k) {
-    i = Math.Int(Math.Random() * global.NT);
-    if (i >= global.NT) i = global.NT - 1;
-    global.pu[k].tr = i;
-    global.pu[k].s = 0;
-    global.pu[k].v = 520 + Math.Random() * 380;
-    global.pu[k].active = 1;
-    if (Math.Random() < 0.25) {
-        global.pu[k].head.SetImage(global.img_head_r);
-        global.pu[k].t1.SetImage(global.img_tail_r);
-        global.pu[k].t2.SetImage(global.img_tail_r);
-    } else {
-        global.pu[k].head.SetImage(global.img_head_b);
-        global.pu[k].t1.SetImage(global.img_tail_b);
-        global.pu[k].t2.SetImage(global.img_tail_b);
+// ------------------------------------------------------------------ static art
+global.halo_spr = Sprite(Load1("b_halo.png"));
+global.halo_spr.SetPosition(PX(global.HALO_X), PY(global.HALO_Y), 1);
+global.halo_spr.SetOpacity(0);
+global.halo_op = 0;
+
+global.glow_spr = Sprite(Load("b_glow.png"));
+global.glow_spr.SetPosition(PX(global.GLOW_X), PY(global.GLOW_Y), 20);
+global.glow_spr.SetOpacity(0);
+global.glow_op = 0;
+
+global.logo_spr = Sprite(Load("b_logo.png"));
+global.logo_spr.SetPosition(PX(global.LOGO_X), PY(global.LOGO_Y), 21);
+global.logo_spr.SetOpacity(0);
+global.logo_done = 0;
+
+global.sw_spr = Sprite();
+global.sw_spr.SetZ(22);
+global.sw_spr.SetOpacity(0);
+global.sw_at = -1;
+fun Setup0() {     // (in a function so its loop variables stay local)
+for (i = 0; i < global.NSW; i++) {
+    if (global.swf[i] != "") global.sw_img[i] = Load(global.swf[i]);
+}
+}
+Setup0();
+
+global.text_spr = Sprite(Load("b_text.png"));
+global.text_spr.SetPosition(PX(global.TEXT_X), PY(global.TEXT_Y + 14), 21);
+global.text_spr.SetOpacity(0);
+global.text_done = 0;
+
+global.track_spr = Sprite(Load("bar_track.png"));
+global.track_spr.SetPosition(PX(global.BAR_X), PY(global.BAR_Y + 14), 21);
+global.track_spr.SetOpacity(0);
+global.bar_done = 0;
+global.bs_spr = Sprite();
+global.bs_spr.SetZ(22);
+global.bs_spr.SetOpacity(0);
+global.bs_at = -1;
+fun Setup1() {     // (in a function so its loop variables stay local)
+for (i = 0; i < global.NBS; i++) {
+    if (global.bsf[i] != "") global.bs_img[i] = Load(global.bsf[i]);
+}
+}
+Setup1();
+
+global.rings_spr = Sprite(Load("rings.png"));
+global.rings_spr.SetPosition(PX(global.RINGS_X), PY(global.RINGS_Y), 4);
+global.rings_spr.SetOpacity(0);
+
+// restarting / shutting down: say so under the bar
+global.mode_spr = Sprite();
+global.mode_spr.SetZ(21);
+global.mode_spr.SetOpacity(0);
+global.mode_name = "";
+fun Setup2() {     // (in a function so its loop variables stay local)
+if (Plymouth.GetMode) {
+    m = Plymouth.GetMode();
+    if (m == "reboot" || m == "shutdown" || m == "updates") {
+        global.mode_name = m;
+        mi = Load("mode_" + m + ".png");
+        global.mode_spr.SetImage(mi);
+        global.mode_spr.SetX(PX(global.CX) - mi.GetWidth() / 2);
+        global.mode_spr.SetY(PY(global.MODE_Y));
     }
+}
+}
+Setup2();
+
+// ------------------------------------------------------------------ lanes
+global.img_reveal = Load("p_reveal.png");
+global.img_head = Load("p_head.png");
+global.img_dot_b = Load("p_dot_b.png");
+global.img_dot_r = Load("p_dot_r.png");
+fun Setup3() {     // (in a function so its loop variables stay local)
+for (o = 0; o < 4; o++) global.img_tail[o] = Load("p_tail" + o + ".png");
+for (z = 0; z < global.NSPARK_IMG; z++) global.img_spark[z] = Load("p_spark" + z + ".png");
+}
+Setup3();
+global.REV_OFF = 11 * global.S;
+global.HEAD_OFF = 9 * global.S;
+global.TAIL_OFF = global.img_tail[0].GetWidth() / 2;
+global.DOT_OFF = 3 * global.S;
+global.NTAIL = 4;
+
+fun Setup4() {     // (in a function so its loop variables stay local)
+for (i = 0; i < global.NL; i++) {
+    for (j = 0; j < global.ln[i].nc; j++) {
+        global.ln[i].spr[j] = Sprite(Load(global.ln[i].cf[j]));
+        global.ln[i].spr[j].SetPosition(PX(global.ln[i].cx[j]), PY(global.ln[i].cy[j]), 3);
+        global.ln[i].spr[j].SetOpacity(0);
+    }
+    global.ln[i].shown = 0;     // chunks fully shown so far
+    global.ln[i].pin = Sprite(Load(global.ln[i].pf));
+    global.ln[i].pin.SetPosition(PX(global.ln[i].pinx), PY(global.ln[i].piny), 4);
+    global.ln[i].pin.SetOpacity(0);
+    global.ln[i].pinop = 0;
+    global.ln[i].k = 0;
+}
+}
+Setup4();
+
+// a streak: a head with a short tail behind it (used for the reveal and for data pulses)
+fun NewStreak(img) {
+    st.head = Sprite(img);
+    st.head.SetZ(8);
+    st.head.SetOpacity(0);
+    for (j = 0; j < global.NTAIL; j++) {
+        st.t[j] = Sprite(global.img_tail[0]);
+        st.t[j].SetZ(7);
+        st.t[j].SetOpacity(0);
+        st.to[j] = -1;
+    }
+    st.on = 0;
+    return st;
+}
+
+fun HideStreak(st) {
+    st.head.SetOpacity(0);
+    for (j = 0; j < global.NTAIL; j++) st.t[j].SetOpacity(0);
+    st.on = 0;
+}
+
+// draw streak st on lane i with its head at s; off = head sprite half-size; spacing = tail spacing
+fun DrawStreak(st, i, s, off, bright, spacing) {
+    p = At(i, s, global.ln[i].k);
+    k = p.k;
+    Place(st.head, p.x, p.y, off);
+    st.head.SetOpacity(Clamp01(s / 30) * p.v);
+    for (j = 0; j < global.NTAIL; j++) {
+        s1 = s - spacing * (j + 0.5);
+        if (s1 <= 0) {
+            st.t[j].SetOpacity(0);
+        } else {
+            q = At(i, s1, k);
+            k = q.k;
+            if (q.o != st.to[j]) {
+                st.t[j].SetImage(global.img_tail[q.o]);
+                st.to[j] = q.o;
+            }
+            Place(st.t[j], q.x, q.y, global.TAIL_OFF);
+            st.t[j].SetOpacity(bright * (1 - j / global.NTAIL) * q.v);
+        }
+    }
+    st.on = 1;
+}
+
+fun Setup5() {     // (in a function so its loop variables stay local)
+for (i = 0; i < global.NL; i++) global.rv[i] = NewStreak(global.img_reveal);
+}
+Setup5();
+
+// ------------------------------------------------------------------ data pulses
+global.NPU = 0;
+fun Setup6() {     // (in a function so its loop variables stay local)
+for (i = 0; i < global.NL; i++) {
+    for (j = 0; j < global.ln[i].np; j++) {
+        n = global.NPU;
+        global.pu[n] = NewStreak(global.img_head);
+        global.pu[n].lane = i;
+        global.pu[n].s = -Rnd(0, 1.3) * global.ln[i].g1;
+        global.pu[n].v = global.D * Rnd(0.3, 0.65);
+        global.NPU = n + 1;
+    }
+}
+}
+Setup6();
+
+// ------------------------------------------------------------------ sparks at the break
+global.NSK = 16;
+global.NDOT = 6;
+fun Setup7() {     // (in a function so its loop variables stay local)
+for (k = 0; k < global.NSK; k++) {
+    global.sk[k].fl = Sprite(global.img_spark[0]);
+    global.sk[k].fl.SetZ(9);
+    global.sk[k].fl.SetOpacity(0);
+    for (j = 0; j < global.NDOT; j++) {
+        if (j % 3) global.sk[k].d[j] = Sprite(global.img_dot_r);
+        else global.sk[k].d[j] = Sprite(global.img_dot_b);
+        global.sk[k].d[j].SetZ(9);
+        global.sk[k].d[j].SetOpacity(0);
+    }
+    global.sk[k].on = 0;
+    global.sk[k].zi = -1;
+}
+}
+Setup7();
+global.sk_next = 0;
+
+fun Spark(x, y, v, big) {
+    k = global.sk_next;
+    global.sk_next = (k + 1) % global.NSK;
+    global.sk[k].x = x;
+    global.sk[k].y = y;
+    global.sk[k].v = v;
+    global.sk[k].b = 0;
+    global.sk[k].big = big;
+    global.sk[k].on = 1;
+    global.sk[k].zi = -1;
+    for (j = 0; j < global.NDOT; j++) {
+        a = Rnd(0, 6.283);
+        sp = global.D * Rnd(0.04, 0.16);
+        global.sk[k].vx[j] = Math.Cos(a) * sp;
+        global.sk[k].vy[j] = Math.Sin(a) * sp;
+    }
+}
+
+fun UpdateSpark(k) {
+    s = global.sk[k];
+    if (s.on == 0) return;
+    life = 0.45;
+    if (s.big) life = 0.7;
+    global.sk[k].b = s.b + global.dtime;
+    b = global.sk[k].b;
+    f = b / life;
+    if (f >= 1) {
+        s.fl.SetOpacity(0);
+        for (j = 0; j < global.NDOT; j++) s.d[j].SetOpacity(0);
+        global.sk[k].on = 0;
+        return;
+    }
+    // the flash shrinks to half its size as it fades (pre-scaled steps)
+    zi = Math.Int(f * (global.NSPARK_IMG - 1) / 2 + 0.5);
+    if (s.big == 0) zi = zi + 3;
+    if (zi > global.NSPARK_IMG - 1) zi = global.NSPARK_IMG - 1;
+    if (zi != s.zi) {
+        s.fl.SetImage(global.img_spark[zi]);
+        global.sk[k].zi = zi;
+    }
+    hw = global.img_spark[zi].GetWidth() / 2;
+    s.fl.SetX(PX(s.x) - hw);
+    s.fl.SetY(PY(s.y) - hw);
+    s.fl.SetOpacity((1 - f) * s.v);
+    for (j = 0; j < global.NDOT; j++) {
+        Place(s.d[j], s.x + s.vx[j] * b, s.y + s.vy[j] * b + global.D * 0.12 * b * b, global.DOT_OFF);
+        s.d[j].SetOpacity((1 - f) * s.v);
+    }
+}
+
+// ------------------------------------------------------------------ pieces of the frame
+fun Flick(t) {           // the interlude's occasional flicker, every 7 s after the intro
+    if (t < 3) return 1;
+    p = ((t - 3) % 7) / 7;
+    if (p < 0.86) return 1;
+    if (p < 0.87) return 0.55;
+    if (p < 0.88) return 1;
+    if (p < 0.90) return 0.4;
+    return 1;
+}
+
+fun RevealLane(i, rev) {
+    l = global.ln[i];
+    s = l.len * rev;
+    if (s > l.g1) s = l.g1;
+    for (j = l.shown; j < l.nc; j++) {
+        a = l.ca[j];
+        b = l.cb[j];
+        if (s >= b) {
+            l.spr[j].SetOpacity(1);
+            global.ln[i].shown = j + 1;
+        } else {
+            if (s > a) l.spr[j].SetOpacity((s - a) / (b - a));
+            j = l.nc;
+        }
+    }
+    if (rev < 1) DrawStreak(global.rv[i], i, s, global.REV_OFF, 0.8, global.D * 0.12 / global.NTAIL);
 }
 
 fun UpdatePulse(k) {
-    if (global.pu[k].flop > 0) {
-        global.pu[k].flop = global.pu[k].flop - 2.25 * global.dtime;
-        global.pu[k].fl.SetOpacity(Clamp01(global.pu[k].flop));
-    }
-    if (global.pu[k].active == 0) {
-        global.pu[k].wait = global.pu[k].wait - global.dtime;
-        if (global.pu[k].wait <= 0) SpawnPulse(k);
-        return;
-    }
-    i = global.pu[k].tr;
-    L = global.tr[i].L;
-    global.pu[k].s = global.pu[k].s + global.pu[k].v * global.dtime;
+    pp = global.pu[k];          // (not "pu": a bare name that matches a global IS that global)
+    i = pp.lane;
+    l = global.ln[i];
+    global.pu[k].s = pp.s + pp.v * global.dtime;
     s = global.pu[k].s;
-    if (s >= L) {
-        e = PointAt(i, L);
-        PlaceAt(global.pu[k].fl, e.x, e.y, global.FLASH_OFF);
-        global.pu[k].flop = 1;
-        global.pu[k].fl.SetOpacity(1);
-        global.pu[k].head.SetOpacity(0);
-        global.pu[k].t1.SetOpacity(0);
-        global.pu[k].t2.SetOpacity(0);
-        global.pu[k].active = 0;
-        global.pu[k].wait = 0.2 + Math.Random() * 1.4;
+    if (s >= l.g1) {
+        p = At(i, l.g1, l.n - 2);
+        Spark(p.x, p.y, p.v, 0);
+        global.pu[k].s = -Rnd(0.3, 1.5) * l.g1;
+        global.pu[k].v = global.D * Rnd(0.3, 0.65);
+        HideStreak(global.pu[k]);
         return;
     }
-    fade = Clamp01(s / 30);
-    p = PointAt(i, s);
-    PlaceAt(global.pu[k].head, p.x, p.y, global.HEAD_OFF);
-    global.pu[k].head.SetOpacity(fade);
-    q = PointAt(i, Math.Max(0, s - 16));
-    PlaceAt(global.pu[k].t1, q.x, q.y, global.TAIL_OFF);
-    global.pu[k].t1.SetOpacity(fade * 0.7);
-    r = PointAt(i, Math.Max(0, s - 32));
-    PlaceAt(global.pu[k].t2, r.x, r.y, global.TAIL_OFF);
-    global.pu[k].t2.SetOpacity(fade * 0.4);
-}
-
-// ------------------------------------------------------------------ trace reveal
-fun UpdateTrace(i, t) {
-    tr_ = global.tr[i];
-    if (tr_.flop > 0) {
-        global.tr[i].flop = tr_.flop - 2.0 * global.dtime;
-        tr_.fl.SetOpacity(Clamp01(global.tr[i].flop));
-    }
-    if (tr_.state == 2) return;
-    if (t < tr_.t0) return;
-    s = (t - tr_.t0) * tr_.v;
-    if (s >= tr_.L) s = tr_.L;
-    for (j = 0; j < tr_.nc; j++) {
-        a = tr_.ca[j];
-        b = tr_.cb[j];
-        if (s >= b) tr_.spr[j].SetOpacity(1);
-        else if (s > a) tr_.spr[j].SetOpacity((s - a) / (b - a));
-    }
-    p = PointAt(i, s);
-    PlaceAt(tr_.head, p.x, p.y, global.HEAD_OFF);
-    tr_.head.SetOpacity(1);
-    if (s >= tr_.L) {
-        tr_.head.SetOpacity(0);
-        PlaceAt(tr_.fl, p.x, p.y, global.FLASH_OFF);
-        global.tr[i].flop = 1;
-        tr_.fl.SetOpacity(1);
-        global.tr[i].state = 2;
-        global.traces_left = global.traces_left - 1;
-    }
+    if (s < 0) return;
+    global.ln[i].k = 0;
+    DrawStreak(global.pu[k], i, s, global.HEAD_OFF, 0.95, global.D * 0.09 / global.NTAIL);
 }
 
 // ------------------------------------------------------------------ main loop
+global.arrived = 0;
 fun refresh_callback() {
-    global.frame++;
     tl = global.clock + 1 / global.FPS;
     if (global.dur_now >= 0) {
         if (global.dur0 < 0) global.dur0 = global.dur_now - global.clock;
         real = global.dur_now - global.dur0;
-        if (real > tl) tl = real;                                 // running slow: catch up
+        if (real > tl) tl = real;                                     // running slow: catch up
         else if (tl > real + 0.1) global.dur0 = global.dur_now - tl;  // clock paused (e.g. password prompt)
     }
     global.dtime = Math.Min(tl - global.clock, 0.25);
     global.clock = tl;
     t = tl;
 
+    fk = Flick(t);
+
+    // the network races in from the edges
+    rev = Ease((t - 0.15) / 1.05);
+    if (global.arrived == 0) {
+        for (i = 0; i < global.NL; i++) RevealLane(i, rev);
+        if (rev >= 1) {
+            global.arrived = 1;
+            global.rings_spr.SetOpacity(1);
+            for (i = 0; i < global.NL; i++) {
+                HideStreak(global.rv[i]);
+                p = At(i, global.ln[i].g1, global.ln[i].n - 2);
+                Spark(p.x, p.y, p.v, 1);
+            }
+        }
+    }
+
+    // halo behind the logo
+    if (t > 1) {
+        hh = Q(Clamp01(t - 1) * (0.7 + 0.3 * Math.Sin(t * 2.1)) * fk, 24);
+        if (hh != global.halo_op) { global.halo_spr.SetOpacity(hh); global.halo_op = hh; }
+    }
+
+    // inner pins (accent) light once the network has arrived
+    if (global.arrived && t > 1.15) {
+        fl = Clamp01((t - 1.15) / 0.5);
+        for (i = 0; i < global.NL; i++) {
+            po = Q(Math.Min(1, (0.55 + 0.25 * Math.Sin(t * 2.1 + i)) * fl * fk), 20);
+            if (po != global.ln[i].pinop) { global.ln[i].pin.SetOpacity(po); global.ln[i].pinop = po; }
+        }
+    }
+
+    // data pulses in along the lanes, spark at the break
+    if (t > 1.4) {
+        for (k = 0; k < global.NPU; k++) UpdatePulse(k);
+    }
+    for (k = 0; k < global.NSK; k++) UpdateSpark(k);
+
+    // the B: glow, then the logo, then its shine sweep every 6 s
+    la = Ease((t - 0.9) / 0.9);
     if (global.logo_done == 0) {
-        lo = Ease((t - 0.05) / 0.7);
-        global.logo_spr.SetOpacity(lo);
-        if (lo >= 1) global.logo_done = 1;
+        global.logo_spr.SetOpacity(la);
+        if (la >= 1) global.logo_done = 1;
+    }
+    go = Q(Math.Min(1, la * (0.62 + 0.23 * Math.Cos(t * 1.9)) * fk), 32);
+    if (go != global.glow_op) { global.glow_spr.SetOpacity(go); global.glow_op = go; }
+    si = -1;
+    if (t >= 2.3) {
+        cyc = (t - 2.3) % 6;
+        if (cyc < 1.08) si = Math.Int(cyc / 1.08 * global.NSW);
+        if (si >= global.NSW) si = global.NSW - 1;
+        if (si >= 0 && global.swf[si] == "") si = -1;
+    }
+    if (si != global.sw_at) {
+        if (si < 0) {
+            global.sw_spr.SetOpacity(0);
+        } else {
+            global.sw_spr.SetImage(global.sw_img[si]);
+            global.sw_spr.SetX(PX(global.swx[si]));
+            global.sw_spr.SetY(PY(global.swy[si]));
+            global.sw_spr.SetOpacity(1);
+        }
+        global.sw_at = si;
     }
 
-    // the glow is a large area: only repaint it when its opacity visibly changes
-    if (t < 1.2) g = Ease(t / 1.2) * 0.85;
-    else g = 0.62 + 0.23 * Math.Cos((t - 1.2) * 1.9);
-    g = Math.Int(g * 32 + 0.5) / 32;
-    if (g != global.glow_op) {
-        global.glow_spr.SetOpacity(g);
-        global.glow_op = g;
-    }
-
+    // lettering rises in, then the bar
     if (global.text_done == 0) {
-        tt = Ease((t - 1.15) / 0.7);
-        global.text_spr.SetOpacity(tt);
-        global.text_spr.SetY(PY(global.TEXT_Y + 14 * (1 - tt)));
-        global.track_spr.SetOpacity(Ease((t - 1.4) / 0.6));
-        global.fill_spr.SetOpacity(Ease((t - 1.4) / 0.6));
-        if (t >= 2.0) global.text_done = 1;
+        ta = Rise((t - 2.45) / 1.0);
+        global.text_spr.SetOpacity(ta);
+        global.text_spr.SetY(PY(global.TEXT_Y + 14 * (1 - ta)));
+        if (ta >= 1) global.text_done = 1;
     }
-
-    for (i = 0; i < global.NT; i++) UpdateTrace(i, t);
-
-    if (t > 2.2) {
-        for (k = 0; k < global.NP; k++) UpdatePulse(k);
+    if (global.bar_done == 0) {
+        ba = Rise((t - 2.75) / 1.0);
+        global.track_spr.SetOpacity(ba);
+        global.track_spr.SetY(PY(global.BAR_Y + 14 * (1 - ba)));
+        if (global.mode_name != "") global.mode_spr.SetOpacity(ba);
+        if (ba >= 1) global.bar_done = 1;
     }
-
-    // ease the progress line toward the real boot progress
-    global.progress_shown = global.progress_shown + (global.progress_target - global.progress_shown) * Math.Min(1, 4 * global.dtime);
-    w = Math.Int(global.progress_shown * global.BAR_W * global.S);
-    if (w != global.fill_w_drawn && w >= 1) {
-        global.fill_spr.SetImage(global.fill_src.Scale(w, global.fill_h));
-        global.fill_w_drawn = w;
+    bi = -1;
+    if (t > 3) {
+        f = ((t - 3) % 2.2) / 2.2;
+        if (f < 0.5) f = 2 * f * f;
+        else f = 1 - (2 - 2 * f) * (2 - 2 * f) / 2;
+        bi = Math.Int(f * (global.NBS - 1) + 0.5);
+        if (global.bsf[bi] == "") bi = -1;
+    }
+    if (bi != global.bs_at) {
+        if (bi < 0) {
+            global.bs_spr.SetOpacity(0);
+        } else {
+            global.bs_spr.SetImage(global.bs_img[bi]);
+            global.bs_spr.SetX(PX(global.bsx[bi]));
+            global.bs_spr.SetY(PY(global.BAR_Y));
+            global.bs_spr.SetOpacity(1);
+        }
+        global.bs_at = bi;
     }
 }
 Plymouth.SetRefreshFunction(refresh_callback);
 
 fun progress_callback(duration, progress) {
     global.dur_now = duration;
-    if (progress > global.progress_target) global.progress_target = progress;
 }
 Plymouth.SetBootProgressFunction(progress_callback);
 
 // ------------------------------------------------------------------ prompts
 // Only used if a disk-unlock password or a boot message is ever needed.
 global.msg_spr = Sprite();
-global.msg_spr.SetZ(20);
+global.msg_spr.SetZ(30);
 global.prompt_spr = Sprite();
-global.prompt_spr.SetZ(20);
+global.prompt_spr.SetZ(30);
 global.bullet_spr = Sprite();
-global.bullet_spr.SetZ(20);
+global.bullet_spr.SetZ(30);
 
 fun CenterText(spr, img, y) {
     spr.SetImage(img);

@@ -6,7 +6,10 @@ usage: build_theme.py logo.png Orbitron.ttf OUTDIR
 
 Writes OUTDIR/        1x artwork (1920x1080 screens)
        OUTDIR/x2/     2x artwork (4K screens) - loaded directly, never upscaled at boot
-       trace_data.script, preview_static.png   (next to OUTDIR)
+       trace_data.script, preview_static.png, grub_bg_4k.png   (next to OUTDIR)
+
+The splash is the dashboard interlude on black (same layout and lane geometry as
+interlude.js.in); logo/glow/text are also embedded in the interlude itself.
 
 Everything is drawn once at 2x (3840x2160) and the 1x set is an exact 2:1
 downscale, so both sets line up with the same design-space coordinates.
@@ -139,271 +142,388 @@ g3 = Image.new("RGBA", (gw, gh), (0, 0, 0, 0)); g3.paste(gl, (TP, TP))
 gh3 = Image.new("RGBA", g3.size, (255, 170, 60, 0))
 gh3.putalpha(g3.getchannel("A").filter(ImageFilter.GaussianBlur(10 * K)).point(lambda v: int(v * 0.6)))
 save_pair(Image.alpha_composite(gh3, g3), "text_greet.png")
+# ================================================================ boot splash: the NOC interlude, on black
+# Same layout and lane geometry as the dashboard interlude (interlude.js.in) on a 1920x1080 screen:
+# the B with its glow and halo, network lanes running in from three sides, data pulses running in
+# along them and sparking at the break, red inner pins, BCS NOC, and the sweeping bar.
+VW, VH = W, H
+D = min(VW, VH)
+BL = (95, 175, 255)
+AC = (232, 44, 68)
+LH_ = round(min(VH * 0.28, VW * 0.2 * 330 / 415))
+LW_ = round(LH_ * 415 / 330)
+SC = LH_ / 330
+cx, cy = VW / 2, round(VH * 0.36)
+C_hw, C_hh = LW_ / 2 + LH_ * 0.04, LH_ / 2 + LH_ * 0.04
+GAP_IN, GAP_OUT = LH_ * 0.16, LH_ * 0.3
+text_top = round(cy + LH_ / 2 + VH * 0.055)
+TW_, TH_ = 656 * SC, 127 * SC
+bar_y = text_top + TH_ + VH * 0.03
+bar_w = round(min(VW * 0.6, 420 * SC * 1.6))
+panel = dict(x0=cx - TW_ / 2 - 40, x1=cx + TW_ / 2 + 40, y0=text_top - 20, y1=bar_y + 30)
 
-# ================================================================ small sprites
-def radial(size, stops, name):
-    n = size * K
+
+def scaled(im2x, f):
+    return im2x.resize((max(2, round(im2x.width * f)), max(2, round(im2x.height * f))), Image.LANCZOS)
+
+
+# boot-size artwork (the interlude draws the splash artwork at SC)
+b_logo = save_pair(logo.resize((LW_ * K, LH_ * K), Image.LANCZOS), "b_logo.png")
+gp_ = round(GPAD * SC)
+b_glow = save_pair(glow.resize(((LW_ + 2 * gp_) * K, (LH_ + 2 * gp_) * K), Image.LANCZOS), "b_glow.png")
+b_text = save_pair(scaled(text_img, SC), "b_text.png")
+B = dict(LOGO_X=round(cx - LW_ / 2), LOGO_Y=round(cy - LH_ / 2), GLOW_X=round(cx - LW_ / 2) - gp_, GLOW_Y=round(cy - LH_ / 2) - gp_,
+         TEXT_X=round(cx - b_text.width / K / 2), TEXT_Y=text_top, BAR_X=round(cx - bar_w / 2), BAR_Y=round(bar_y), BAR_W=bar_w,
+         CX=round(cx), CY=cy)
+
+
+def radial(size, stops, name, k=K):
+    n = int(round(size * k))
     yy, xx = np.mgrid[0:n, 0:n]
     r = np.hypot(xx - (n - 1) / 2, yy - (n - 1) / 2) / (n / 2)
     out = np.zeros((n, n, 4), np.float32)
     for c in range(4):
         out[..., c] = np.interp(r, [s_[0] for s_ in stops], [s_[1][c] for s_ in stops])
-    save_pair(Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGBA"), name)
+    return save_pair(Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGBA"), name)
 
-radial(40, [(0, (255, 255, 255, 255)), (0.18, (235, 245, 255, 255)), (0.4, (*BLUE_HOT, 150)), (1.0, (*TRACE_GLOW, 0))], "pulse_blue.png")
-radial(40, [(0, (255, 240, 240, 255)), (0.18, (255, 200, 205, 255)), (0.4, (*RED_HOT, 160)), (1.0, (*RED_HOT, 0))], "pulse_red.png")
-radial(22, [(0, (200, 225, 255, 200)), (0.5, (*BLUE_HOT, 90)), (1.0, (*TRACE_GLOW, 0))], "tail_blue.png")
-radial(22, [(0, (255, 200, 205, 200)), (0.5, (*RED_HOT, 90)), (1.0, (*RED_HOT, 0))], "tail_red.png")
 
-n = 64 * K
-yy, xx = np.mgrid[0:n, 0:n]
-r = np.hypot(xx - (n - 1) / 2, yy - (n - 1) / 2)
-ring = np.exp(-((r - 20 * K) ** 2) / (2 * (3.2 * K) ** 2))
-fl = np.zeros((n, n, 4), np.float32)
-fl[..., 0], fl[..., 1], fl[..., 2] = BLUE_HOT
-fl[..., 3] = ring * 230
-save_pair(Image.fromarray(fl.clip(0, 255).astype(np.uint8), "RGBA"), "flash.png")
+def sprite_stops(col):                  # the interlude's pulse sprite (white core, coloured falloff)
+    return [(0, (255, 255, 255, 255)), (0.18, (*col, 230)), (0.5, (*col, 56)), (1.0, (*col, 0))]
 
-save_pair(Image.new("RGBA", (BAR_W * K, 3 * K), (60, 100, 200, 70)), "bar_track.png")
-save_pair(Image.new("RGBA", (4 * K, 3 * K), (*BLUE_HOT, 255)), "bar_fill.png")
 
-# ================================================================ trace geometry
-random.seed(7)
-SQ2 = math.sqrt(2)
+radial(22, sprite_stops(BL), "p_reveal.png")       # reveal head
+radial(18, sprite_stops(BL), "p_head.png")         # data pulse head
+radial(6, sprite_stops(BL), "p_dot_b.png")         # spark particles
+radial(6, sprite_stops(AC), "p_dot_r.png")
+SPARK_SIZES = [34, 30, 26, 22, 19, 16, 13, 11]
+for i_, z_ in enumerate(SPARK_SIZES):
+    radial(z_, sprite_stops(AC), f"p_spark{i_}.png")
 
-def bus_horizontal(side, n, y_top, y_bot, x_start, bend0, step_rise, end_range):
+# halo behind the logo: accent at the centre, blue further out (full strength; the script fades it)
+HR = LH_ * 1.5
+n_ = int(2 * HR * K)
+yy, xx = np.mgrid[0:n_, 0:n_]
+r_ = np.hypot(xx - n_ / 2, yy - n_ / 2) / (n_ / 2)
+a1 = np.interp(r_, [0, 0.5, 1], [0.13, 0.0, 0.0]); a2 = np.interp(r_, [0, 0.5, 1], [0.0, 0.08, 0.0])
+ha = np.zeros((n_, n_, 4), np.float32)
+for c in range(3):
+    ha[..., c] = (AC[c] * a1 + 40 * (c == 0) * a2 + 100 * (c == 1) * a2 + 255 * (c == 2) * a2) / np.maximum(a1 + a2, 1e-6)
+ha[..., 3] = np.minimum(1, a1 + a2) * 255 + np.random.default_rng(5).uniform(0, 1, a1.shape) * (a1 + a2 > 0.002)   # dithered: no rings
+halo_img = Image.fromarray(ha.clip(0, 255).astype(np.uint8), "RGBA")
+# a soft gradient: one 1x copy is enough for any screen (the script scales it), and the dither
+# keeps it from banding once scaled
+halo_img.resize((halo_img.width // 2, halo_img.height // 2), Image.LANCZOS).save(f"{OUT}/b_halo.png", optimize=True)
+B["HALO_X"], B["HALO_Y"] = round(cx - HR), round(cy - HR)
+
+# tail segments, one per direction the lanes run in (they only turn by 45 degrees)
+TSEG = 24
+for o_ in range(4):
+    n2 = 40 * K * 2
+    im = Image.new("L", (n2, n2), 0)
+    d_ = ImageDraw.Draw(im)
+    ang = o_ * math.pi / 4
+    hx, hy = math.cos(ang) * (TSEG / 2 + 1) * K * 2, math.sin(ang) * (TSEG / 2 + 1) * K * 2
+    d_.line([(n2 / 2 - hx, n2 / 2 - hy), (n2 / 2 + hx, n2 / 2 + hy)], fill=255, width=int(2 * K * 2))
+    im = im.resize((n2 // 2, n2 // 2), Image.LANCZOS)
+    core = np.asarray(im, np.float32) / 255
+    halo_ = np.asarray(im.filter(ImageFilter.GaussianBlur(2.5 * K)), np.float32) / 255
+    a_ = np.clip(core * 0.75 + halo_ * 0.35, 0, 1)
+    arr = np.zeros(a_.shape + (4,), np.uint8)
+    arr[..., 0], arr[..., 1], arr[..., 2] = BL
+    arr[..., 3] = (a_ * 255).astype(np.uint8)
+    save_pair(Image.fromarray(arr, "RGBA"), f"p_tail{o_}.png")
+
+# ---------------------------------------------------------------- lane geometry (interlude.js route/offset/lane)
+rng = random.Random(int(os.environ.get("BCS_SPLASH_SEED", "11")))
+rnd = lambda a, b: a + rng.random() * (b - a)
+
+
+def nrm(a, q):
+    dx, dy = q[0] - a[0], q[1] - a[1]
+    l_ = math.hypot(dx, dy) or 1
+    return (-dy / l_, dx / l_)
+
+
+def offset(p, o):
     out = []
-    sp = (y_bot - y_top) / (n - 1)
-    delta = sp * (SQ2 - 1)
-    half = n / 2
-    for i in range(n):
-        y = y_top + i * sp
-        upper = i < half
-        k = i if upper else (n - 1 - i)
-        rise = (half - k) * step_rise
-        bend_x = x_start + side * (bend0 + k * delta)
-        dy = -rise if upper else rise
-        ex = random.uniform(*end_range)
-        out.append([(x_start, y), (bend_x, y), (bend_x + side * rise, y + dy), (ex if side < 0 else W - ex, y + dy)])
+    for i in range(len(p)):
+        a, q, r = p[max(0, i - 1)], p[i], p[min(len(p) - 1, i + 1)]
+        n1 = nrm(a, q) if i else nrm(q, r)
+        n2 = nrm(q, r) if i < len(p) - 1 else n1
+        nx, ny = n1[0] + n2[0], n1[1] + n2[1]
+        l_ = math.hypot(nx, ny) or 1
+        nx /= l_; ny /= l_
+        ch = (nx * n1[0] + ny * n1[1]) or 1
+        out.append((q[0] + nx * o / ch, q[1] + ny * o / ch))
     return out
 
-def bus_vertical(n, x_left, x_right, y_start, bend0, step_run, end_range):
-    out = []
-    sp = (x_right - x_left) / (n - 1)
-    delta = sp * (SQ2 - 1)
-    half = n / 2
-    for i in range(n):
-        x = x_left + i * sp
-        left = i < half
-        k = i if left else (n - 1 - i)
-        run = (half - k) * step_run
-        bend_y = y_start - (bend0 + k * delta)
-        dx = -run if left else run
-        out.append([(x, y_start), (x, bend_y), (x + dx, bend_y - run), (x + dx, random.uniform(*end_range))])
+
+def in_panel(x, y):
+    return panel["x0"] < x < panel["x1"] and panel["y0"] - 30 < y < panel["y1"] + 30
+
+
+def route(x, y, base, first):
+    pts = [(x, y)]
+    d = base
+    step = math.pi / 4
+    x += math.cos(d) * first; y += math.sin(d) * first; pts.append((x, y))
+    for _ in range(40):
+        ln = D * rnd(0.05, 0.15)
+        d = base if d != base else [base - step, base, base + step][int(rng.random() * 3)]
+        nx, ny = x + math.cos(d) * ln, y + math.sin(d) * ln
+        if in_panel(nx, ny):
+            d = base; nx, ny = x + math.cos(d) * ln, y + math.sin(d) * ln
+        x, y = nx, ny; pts.append((x, y))
+        if x < -30 or x > VW + 30 or y < -30 or y > VH + 30:
+            break
+    return pts
+
+
+lanes = []
+pitch = LH_ * 0.15
+for ang, n, pin in ((-math.pi / 2, 5, lambda k: (cx + k, cy - C_hh)),
+                    (math.pi, 4, lambda k: (cx - C_hw, cy + k)),
+                    (0.0, 4, lambda k: (cx + C_hw, cy + k))):
+    p0 = pin(0)
+    centre = route(p0[0], p0[1], ang, GAP_OUT + D * rnd(0.02, 0.06))
+    for k in range(n):
+        o = (k - (n - 1) / 2) * pitch
+        sgn = 1 if ang in (0.0, -math.pi / 2) else -1
+        off = offset(centre, o * sgn)
+        off[0] = pin(o)
+        pts = list(reversed(off))                       # edge -> logo
+        Ls = [0.0]
+        for i in range(1, len(pts)):
+            Ls.append(Ls[-1] + math.dist(pts[i - 1], pts[i]))
+        npul = 1 + (1 if rng.random() < 0.35 else 0)
+        lanes.append(dict(p=[(round(x, 1), round(y, 1)) for x, y in pts], L=Ls, len=Ls[-1],
+                          g1=Ls[-1] - GAP_OUT, g0=Ls[-1] - GAP_IN, np=npul))
+
+
+def at(ln, s):
+    p, Ls = ln["p"], ln["L"]
+    if s <= 0:
+        return p[0]
+    for i in range(1, len(Ls)):
+        if Ls[i] >= s:
+            f_ = (s - Ls[i - 1]) / (Ls[i] - Ls[i - 1])
+            return (p[i - 1][0] + (p[i][0] - p[i - 1][0]) * f_, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * f_)
+    return p[-1]
+
+
+def cut(ln, s0, s1):
+    out = [at(ln, s0)]
+    for i in range(1, len(ln["L"])):
+        if s0 < ln["L"][i] < s1:
+            out.append(ln["p"][i])
+    out.append(at(ln, s1))
     return out
 
-traces = []
-traces += bus_horizontal(-1, 8, LOGO_Y0 + 42, LOGO_Y1 - 42, LOGO_X0 - 14, 38, 50, (120, 470))
-traces += bus_horizontal(+1, 8, LOGO_Y0 + 42, LOGO_Y1 - 42, LOGO_X1 + 14, 38, 50, (120, 470))
-traces += bus_vertical(6, CX - 120, CX + 120, LOGO_Y0 - 14, 26, 38, (48, 105))
 
-def add_tail(tr, up):
-    p, q = tr[-1], tr[-2]
-    if abs(p[0] - q[0]) < 260:
-        return tr
-    cut = q[0] + (p[0] - q[0]) * random.uniform(0.45, 0.7)
-    run = random.uniform(70, 150)
-    sx = 1 if p[0] > q[0] else -1
-    dy = -run if up else run
-    a_ = (cut, p[1])
-    b_ = (cut + sx * run, p[1] + dy)
-    end_y = b_[1] + (-1 if up else 1) * random.uniform(40, 120)
-    end_y = max(40, min(H - 40, end_y))
-    return tr[:-1] + [a_, b_, (b_[0], end_y)]
+# how much of the interlude's vignette and lettering shade is left at a point (baked into the static art)
+def keep(x, y):
+    r = np.hypot((x - VW / 2) / (0.8 * VW / 2), (y - VH / 2) / (0.75 * VH / 2))
+    v = 1 - 0.88 * np.clip((r - 0.45) / 0.55, 0, 1)
+    shy = text_top + (bar_y - text_top) / 2
+    rs = np.hypot((x - cx) / (min(VW * 0.9, TW_ * 1.25) / 2), (y - shy) / (VH * 0.13))
+    sh = np.interp(rs, [0, 0.6, 1], [0.85, 0.55, 0.0])
+    return v * (1 - sh)
 
-for idx in (0, 7, 8, 15):
-    traces[idx] = add_tail(traces[idx], idx in (0, 8))
-traces = [[(round(x_, 1), round(y_, 1)) for x_, y_ in tr] for tr in traces]
 
-# ================================================================ trace rendering (2x) + chunks
-SS = 2          # extra supersampling on top of 2x
-PAD = 16
-CHUNK = 40
+# ---------------------------------------------------------------- lane art: blue network (chunked for the reveal) + red pins
+SS = 2
+PAD = 10
+CHUNK = 36
+LANE_A = 0.34 * 0.92
 
-def poly_len(pts):
-    return sum(math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1))
+
+def stroke(paths, col, alpha, width, circles=(), bbox=None):
+    """antialiased strokes -> (RGBA uint8 array at 2x, x0, y0 in design px)"""
+    xs = [p[0] for pp in paths for p in pp] + [c_[0] for c_ in circles]
+    ys = [p[1] for pp in paths for p in pp] + [c_[1] for c_ in circles]
+    x0 = int(math.floor(min(xs))) - PAD; y0 = int(math.floor(min(ys))) - PAD
+    x1 = int(math.ceil(max(xs))) + PAD; y1 = int(math.ceil(max(ys))) + PAD
+    x0 -= x0 % 1; cw_, ch_ = (x1 - x0) * K, (y1 - y0) * K
+    u = K * SS
+    im = Image.new("L", (cw_ * SS, ch_ * SS), 0)
+    d_ = ImageDraw.Draw(im)
+    for pp in paths:
+        d_.line([((x - x0) * u, (y - y0) * u) for x, y in pp], fill=255, width=max(1, round(width * u)), joint="curve")
+    for (ex, ey) in circles:
+        rr_ = 2.2 * u
+        d_.ellipse([(ex - x0) * u - rr_ - width * u / 2, (ey - y0) * u - rr_ - width * u / 2,
+                    (ex - x0) * u + rr_ + width * u / 2, (ey - y0) * u + rr_ + width * u / 2], fill=255)
+        d_.ellipse([(ex - x0) * u - rr_ + width * u / 2, (ey - y0) * u - rr_ + width * u / 2,
+                    (ex - x0) * u + rr_ - width * u / 2, (ey - y0) * u + rr_ - width * u / 2], fill=0)
+    im = im.resize((cw_, ch_), Image.LANCZOS)
+    a_ = np.asarray(im, np.float32) / 255 * alpha
+    gy, gx = np.mgrid[0:ch_, 0:cw_]
+    a_ = a_ * keep(x0 + (gx + 0.5) / K, y0 + (gy + 0.5) / K)
+    arr = np.zeros((ch_, cw_, 4), np.uint8)
+    arr[..., 0], arr[..., 1], arr[..., 2] = col
+    arr[..., 3] = (a_ * 255).clip(0, 255).astype(np.uint8)
+    return arr, x0, y0
+
 
 def nearest_param(px, py, pts):
-    best_d = np.full(px.shape, np.inf)
-    best_s = np.zeros(px.shape)
-    acc = 0.0
+    best_d = np.full(px.shape, np.inf); best_s = np.zeros(px.shape); acc = 0.0
     for i in range(len(pts) - 1):
         ax, ay = pts[i]; bx, by = pts[i + 1]
         vx, vy = bx - ax, by - ay
-        L2 = vx * vx + vy * vy; L = math.sqrt(L2)
+        L2 = vx * vx + vy * vy or 1e-9; L_ = math.sqrt(L2)
         tt = np.clip(((px - ax) * vx + (py - ay) * vy) / L2, 0, 1)
         dd = (px - (ax + tt * vx)) ** 2 + (py - (ay + tt * vy)) ** 2
         m = dd < best_d
-        best_d[m] = dd[m]; best_s[m] = acc + tt[m] * L
-        acc += L
+        best_d[m] = dd[m]; best_s[m] = acc + tt[m] * L_
+        acc += L_
     return best_s
 
-static_traces = Image.new("RGBA", (W * K, H * K), (0, 0, 0, 0))
-trace_meta = []
-chunk_id = 0
-for pts in traces:
-    xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
-    x0 = int(math.floor(min(xs))) - PAD; y0 = int(math.floor(min(ys))) - PAD
-    x1 = int(math.ceil(max(xs))) + PAD; y1 = int(math.ceil(max(ys))) + PAD
-    cw, ch = (x1 - x0) * K, (y1 - y0) * K
-    u = K * SS
-    def Q(p):
-        return ((p[0] - x0) * u, (p[1] - y0) * u)
-    core = Image.new("L", (cw * SS, ch * SS), 0)
-    dc = ImageDraw.Draw(core)
-    dc.line([Q(p) for p in pts], fill=255, width=int(2.6 * u), joint="curve")
-    sx, sy = Q(pts[0])
-    if abs(pts[1][1] - pts[0][1]) < 0.5:
-        dc.rectangle([sx - 5 * u, sy - 3.5 * u, sx + 5 * u, sy + 3.5 * u], fill=255)
-    else:
-        dc.rectangle([sx - 3.5 * u, sy - 5 * u, sx + 3.5 * u, sy + 5 * u], fill=255)
-    ex, ey = Q(pts[-1])
-    dc.ellipse([ex - 7.5 * u, ey - 7.5 * u, ex + 7.5 * u, ey + 7.5 * u], fill=255)
-    dc.ellipse([ex - 3 * u, ey - 3 * u, ex + 3 * u, ey + 3 * u], fill=0)
-    core = core.resize((cw, ch), Image.LANCZOS)
-    glow_a = core.filter(ImageFilter.GaussianBlur(5 * K)).point(lambda v: int(min(255, v * 0.9)))
-    ca = np.asarray(core, np.float32) / 255 * 0.85
-    ga = np.asarray(glow_a, np.float32) / 255 * 0.45
-    oa = ca + ga * (1 - ca)
-    arr = np.zeros((ch, cw, 4), np.float32)
-    for c in range(3):
-        arr[..., c] = (TRACE[c] * ca + TRACE_GLOW[c] * ga * (1 - ca)) / np.maximum(oa, 1e-6)
-    arr[..., 3] = oa * 255
-    img = arr.clip(0, 255).astype(np.uint8)
-    static_traces.alpha_composite(Image.fromarray(img, "RGBA"), (x0 * K, y0 * K))
 
-    L = poly_len(pts)
-    gy, gx = np.mgrid[0:ch, 0:cw]
-    s = nearest_param(x0 + (gx + 0.5) / K, y0 + (gy + 0.5) / K, pts)
-    nchunks = max(1, math.ceil(L / CHUNK))
-    edges = np.linspace(0, L, nchunks + 1)
-    chunks = []
-    for ci in range(nchunks):
+def save_piece(arr, x0, y0, name):
+    pim = Image.fromarray(arr, "RGBA")
+    bb = pim.getbbox()
+    if not bb:
+        return None
+    bx0, by0, bx1, by1 = bb
+    bx0 -= bx0 % 2; by0 -= by0 % 2; bx1 += bx1 % 2; by1 += by1 % 2
+    save_pair(pim.crop((bx0, by0, bx1, by1)), name)
+    return (name, x0 + bx0 // K, y0 + by0 // K)
+
+
+static = Image.new("RGBA", (W * K, H * K), (0, 0, 0, 0))
+cid = 0
+for li, ln in enumerate(lanes):
+    blue = cut(ln, 0, ln["g1"])
+    arr, x0, y0 = stroke([blue], BL, LANE_A, 1.8)
+    static.alpha_composite(Image.fromarray(arr, "RGBA"), (x0 * K, y0 * K))
+    gy, gx = np.mgrid[0:arr.shape[0], 0:arr.shape[1]]
+    s = nearest_param(x0 + (gx + 0.5) / K, y0 + (gy + 0.5) / K, blue)
+    nch = max(1, math.ceil(ln["g1"] / CHUNK))
+    edges = np.linspace(0, ln["g1"], nch + 1)
+    ln["chunks"] = []
+    for ci in range(nch):
         lo, hi = edges[ci], edges[ci + 1]
-        m = (s >= lo) & ((s < hi) if ci < nchunks - 1 else (s <= hi + 1))
-        part = img.copy()
-        part[~m, 3] = 0
-        if part[..., 3].max() == 0:
-            continue
-        pim = Image.fromarray(part, "RGBA")
-        bx0, by0, bx1, by1 = pim.getbbox()
-        bx0 -= bx0 % 2; by0 -= by0 % 2           # even-aligned so the 1x copy lines up exactly
-        bx1 += bx1 % 2; by1 += by1 % 2
-        fn = f"c{chunk_id:03d}.png"
-        save_pair(pim.crop((bx0, by0, bx1, by1)), fn)
-        chunks.append((fn, x0 + bx0 // K, y0 + by0 // K, lo, hi))
-        chunk_id += 1
-    trace_meta.append(dict(pts=pts, L=L, chunks=chunks))
+        m = (s >= lo) & ((s < hi) if ci < nch - 1 else (s <= hi + 2))
+        part = arr.copy(); part[~m, 3] = 0
+        r_ = save_piece(part, x0, y0, f"c{cid:03d}.png")
+        if r_:
+            ln["chunks"].append(r_ + (lo, hi)); cid += 1
+    # red inner pin, from the inner break to the logo
+    pin = cut(ln, ln["g0"], ln["len"])
+    arr, x0, y0 = stroke([pin], AC, 1.0, 1.8, circles=[at(ln, ln["g0"])])
+    ln["pin"] = save_piece(arr, x0, y0, f"pin{li:02d}.png")
+    preview_pin = arr.astype(np.float32); preview_pin[..., 3] *= 0.7
+    static.alpha_composite(Image.fromarray(preview_pin.astype(np.uint8), "RGBA"), (x0 * K, y0 * K))
 
-for tm in trace_meta:
-    tm["t0"] = 0.55 + random.uniform(0, 0.55)
-    tm["v"] = random.uniform(820, 1050)
+# the rings at the outer break (appear when the network has drawn)
+rings = [at(ln, ln["g1"]) for ln in lanes]
+arr, x0, y0 = stroke([], BL, LANE_A, 1.8, circles=rings)
+RINGS = save_piece(arr, x0, y0, "rings.png")
+static.alpha_composite(Image.fromarray(arr, "RGBA"), (x0 * K, y0 * K))
 
-# ================================================================ background maze
-# opacity is baked in so the splash never has to fade a full-screen layer
-bg = Image.new("RGBA", (W * K, H * K), (0, 0, 0, 0))
-db = ImageDraw.Draw(bg)
-maze_lines, maze_vias, maze_dots = [], [], []
-rng = random.Random(3)
-def in_keepout(x, y):
-    return (LOGO_X0 - 60 < x < LOGO_X1 + 60 and LOGO_Y0 - 340 < y < BAR_Y + 60) or \
-           (CX - 340 < x < CX + 340 and 620 < y < 830)
-GRID = 24
-dirs = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)]
-for _ in range(240):
-    x = rng.randrange(1, W // GRID) * GRID
-    y = rng.randrange(1, H // GRID) * GRID
-    if in_keepout(x, y):
-        continue
-    pts = [(x, y)]
-    dx, dy = rng.choice(dirs[:4])
-    for _s in range(rng.randint(2, 4)):
-        L_ = rng.randint(2, 7) * GRID
-        nx, ny = pts[-1][0] + dx * L_, pts[-1][1] + dy * L_
-        if in_keepout(nx, ny) or not (10 < nx < W - 10 and 10 < ny < H - 10):
-            break
-        pts.append((nx, ny))
-        opts = [o for o in dirs if o != (dx, dy) and o != (-dx, -dy) and abs(o[0] - dx) + abs(o[1] - dy) <= 2]
-        dx, dy = rng.choice(opts)
-    if len(pts) < 2:
-        continue
-    db.line([(p[0] * K, p[1] * K) for p in pts], fill=(60, 100, 190, 34), width=2 * K, joint="curve")
-    maze_lines.append(pts); maze_vias.append(pts[-1])
-    ex, ey = pts[-1][0] * K, pts[-1][1] * K
-    db.ellipse([ex - 4 * K, ey - 4 * K, ex + 4 * K, ey + 4 * K], outline=(70, 115, 210, 50), width=2 * K)
-for gx_ in range(GRID, W, GRID * 2):
-    for gy_ in range(GRID, H, GRID * 2):
-        if not in_keepout(gx_, gy_):
-            db.rectangle([gx_ * K, gy_ * K, gx_ * K + K - 1, gy_ * K + K - 1], fill=(80, 120, 210, 40))
-            maze_dots.append((gx_, gy_))
-bg.putalpha(bg.getchannel("A").point(lambda v: int(v * 0.9)))
-save_pair(bg, "bg_circuit.png")
+# ---------------------------------------------------------------- the shine that sweeps across the B (every 6 s)
+NSW = 24
+la_ = np.asarray(b_logo.getchannel("A"), np.float32) / 255
+lwk, lhk = b_logo.width, b_logo.height
+yy, xx = np.mgrid[0:lhk, 0:lwk]
+sweeps = []
+for fi in range(NSW):
+    f_ = (fi + 0.5) / NSW
+    bw = lwk * 0.35
+    x_ = -bw * 1.6 + (lwk + bw * 3.2) * f_
+    u_ = (xx - 0.36 * yy - x_) / bw                       # skewX(-20deg)
+    band = np.where((u_ >= 0) & (u_ <= 1), 0.6 * (1 - np.abs(u_ - 0.5) * 2), 0)
+    a_ = band * la_
+    arr = np.zeros((lhk, lwk, 4), np.uint8); arr[..., :3] = 255; arr[..., 3] = (a_ * 255).astype(np.uint8)
+    r_ = save_piece(arr, B["LOGO_X"], B["LOGO_Y"], f"sw{fi:02d}.png")
+    sweeps.append(r_)
 
-# ================================================================ static preview (1x)
-yy = np.linspace(0, 1, H)[:, None]
-pa = np.zeros((H, W, 4), np.uint8)
-for c in range(3):
-    pa[..., c] = (BG_TOP[c] * (1 - yy) + BG_BOT[c] * yy).astype(np.uint8)
-pa[..., 3] = 255
-prev = Image.fromarray(pa, "RGBA")
+# ---------------------------------------------------------------- the bar's sweep (pre-clipped to the bar)
+NBS = 48
+bwk, bhk = bar_w * K, 3 * K
+bars = []
+for fi in range(NBS):
+    f_ = fi / (NBS - 1)
+    sx = (-0.4 + 1.4 * f_) * bwk; sw = bwk * 0.4
+    xs_ = np.arange(bwk)
+    u_ = (xs_ - sx) / sw
+    a_ = np.where((u_ >= 0) & (u_ <= 1), 1 - np.abs(u_ - 0.5) * 2, 0)
+    arr = np.zeros((bhk, bwk, 4), np.uint8); arr[..., 0], arr[..., 1], arr[..., 2] = AC
+    arr[..., 3] = (np.tile(a_, (bhk, 1)) * 255).astype(np.uint8)
+    bars.append(save_piece(arr, B["BAR_X"], B["BAR_Y"], f"bar{fi:02d}.png"))
+save_pair(Image.new("RGBA", (bwk, bhk), (120, 170, 240, 51)), "bar_track.png")
+
+# ---------------------------------------------------------------- "RESTARTING" etc. under the bar
+mfont = ImageFont.truetype(FONT, 20 * K)
+mfont.set_variation_by_name("Bold")
+for key_, txt_ in (("reboot", "RESTARTING"), ("shutdown", "SHUTTING DOWN"), ("updates", "INSTALLING UPDATES")):
+    im = spaced(txt_, mfont, 7 * K)
+    a_ = im.getchannel("A").point(lambda v: int(v * 0.8))
+    im = Image.new("RGBA", im.size, (150, 185, 235, 0)); im.putalpha(a_)
+    im2 = Image.new("RGBA", (im.width + im.width % 2, im.height + im.height % 2), (0, 0, 0, 0)); im2.paste(im, (0, 0))
+    save_pair(im2, f"mode_{key_}.png")
+B["MODE_Y"] = round(bar_y + 34)
+
+# ---------------------------------------------------------------- previews (1x)
 half = lambda im: im.resize((im.width // 2, im.height // 2), Image.LANCZOS)
-prev.alpha_composite(half(bg))
-prev.alpha_composite(half(static_traces))
-prev.alpha_composite(half(glow).point(lambda v: v), (LOGO_X0 - GPAD, LOGO_Y0 - GPAD))
-prev.alpha_composite(half(logo), (LOGO_X0, LOGO_Y0))
-TEXT_X = CX - TEXT_W // 2
-TEXT_Y = TEXT_CY - TEXT_H // 2
-prev.alpha_composite(half(text_img), (TEXT_X, TEXT_Y))
+prev = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+hal = half(halo_img)
+prev.alpha_composite(hal, (B["HALO_X"], B["HALO_Y"]))
+prev.alpha_composite(half(static))
+prev.alpha_composite(half(b_glow), (B["GLOW_X"], B["GLOW_Y"]))
+prev.alpha_composite(half(b_logo), (B["LOGO_X"], B["LOGO_Y"]))
+prev.alpha_composite(half(b_text), (B["TEXT_X"], B["TEXT_Y"]))
+prev.alpha_composite(Image.new("RGBA", (bar_w, 3), (120, 170, 240, 51)), (B["BAR_X"], B["BAR_Y"]))
 prev.convert("RGB").save(os.path.join(BASE, "preview_static.png"))
-prev2 = Image.fromarray(pa, "RGBA")
-prev2.alpha_composite(half(bg)); prev2.alpha_composite(half(static_traces))
-prev2.alpha_composite(half(glow), (LOGO_X0 - GPAD, LOGO_Y0 - GPAD)); prev2.alpha_composite(half(logo), (LOGO_X0, LOGO_Y0))
-prev2.alpha_composite(half(text2_img), (CX - text2_img.width // 4, TEXT_Y))
-prev2.convert("RGB").save(os.path.join(BASE, "preview_blanket.png"))
+# the GRUB theme's background is this same picture, without the bar
+grub_bg = Image.new("RGBA", (W * K, H * K), (0, 0, 0, 255))
+grub_bg.alpha_composite(halo_img, (B["HALO_X"] * K, B["HALO_Y"] * K))
+grub_bg.alpha_composite(static)
+grub_bg.alpha_composite(b_glow, (B["GLOW_X"] * K, B["GLOW_Y"] * K))
+grub_bg.alpha_composite(b_logo, (B["LOGO_X"] * K, B["LOGO_Y"] * K))
+grub_bg.alpha_composite(b_text, (B["TEXT_X"] * K, B["TEXT_Y"] * K))
+ga_ = np.asarray(grub_bg, np.float32)
+ga_[..., :3] += np.random.default_rng(6).uniform(0, 1, ga_.shape[:2] + (1,))     # dither the gradients
+Image.fromarray(ga_.clip(0, 255).astype(np.uint8), "RGBA").save(os.path.join(BASE, "grub_bg_4k.png"))
 
-# ================================================================ script data
-def f(v):
+# ---------------------------------------------------------------- script data
+def f1(v):
     return f"{v:.1f}"
 
-lines = [f"global.NT = {len(trace_meta)};"]
-for i, tm in enumerate(trace_meta):
-    p = f"global.tr[{i}]"
-    lines.append(f"{p}.t0 = {tm['t0']:.3f}; {p}.v = {tm['v']:.0f}; {p}.L = {f(tm['L'])}; {p}.np = {len(tm['pts'])}; {p}.nc = {len(tm['chunks'])};")
-    acc = 0.0
-    for j, (x, y) in enumerate(tm["pts"]):
-        if j > 0:
-            acc += math.dist(tm["pts"][j - 1], (x, y))
-        lines.append(f"{p}.px[{j}] = {f(x)}; {p}.py[{j}] = {f(y)}; {p}.ps[{j}] = {f(acc)};")
-    for j, (fn, cx_, cy_, lo, hi) in enumerate(tm["chunks"]):
-        lines.append(f'{p}.cf[{j}] = "{fn}"; {p}.cx[{j}] = {cx_}; {p}.cy[{j}] = {cy_}; {p}.ca[{j}] = {f(lo)}; {p}.cb[{j}] = {f(hi)};')
-layout = dict(LOGO_X=LOGO_X0, LOGO_Y=LOGO_Y0, GLOW_X=LOGO_X0 - GPAD, GLOW_Y=LOGO_Y0 - GPAD,
-              TEXT_X=TEXT_X, TEXT_Y=TEXT_Y, BAR_X=CX - BAR_W // 2, BAR_Y=BAR_Y, BAR_W=BAR_W)
-for k_, v_ in layout.items():
+
+def orient(a, b):
+    ang = math.atan2(b[1] - a[1], b[0] - a[0])
+    return int(round(ang / (math.pi / 4))) % 4
+
+
+lines = [f"global.NL = {len(lanes)};"]
+for i, ln in enumerate(lanes):
+    p = f"global.ln[{i}]"
+    lines.append(f"{p}.n = {len(ln['p'])}; {p}.len = {f1(ln['len'])}; {p}.g1 = {f1(ln['g1'])}; {p}.g0 = {f1(ln['g0'])}; "
+                 f"{p}.np = {ln['np']}; {p}.nc = {len(ln['chunks'])};")
+    for j, (x, y) in enumerate(ln["p"]):
+        o_ = orient(ln["p"][j], ln["p"][j + 1]) if j + 1 < len(ln["p"]) else 0
+        v_ = float(keep(np.array(x), np.array(y)))
+        lines.append(f"{p}.px[{j}] = {f1(x)}; {p}.py[{j}] = {f1(y)}; {p}.ps[{j}] = {f1(ln['L'][j])}; {p}.po[{j}] = {o_}; {p}.pv[{j}] = {v_:.2f};")
+    for j, (fn, x_, y_, lo, hi) in enumerate(ln["chunks"]):
+        lines.append(f'{p}.cf[{j}] = "{fn}"; {p}.cx[{j}] = {x_}; {p}.cy[{j}] = {y_}; {p}.ca[{j}] = {f1(lo)}; {p}.cb[{j}] = {f1(hi)};')
+    fn, x_, y_ = ln["pin"]
+    lines.append(f'{p}.pf = "{fn}"; {p}.pinx = {x_}; {p}.piny = {y_};')
+lines.append(f'global.RINGS_X = {RINGS[1]}; global.RINGS_Y = {RINGS[2]};')
+lines.append(f"global.NSW = {NSW};")
+for i, r_ in enumerate(sweeps):
+    fn, x_, y_ = r_ or ("", 0, 0)
+    lines.append(f'global.swf[{i}] = "{fn}"; global.swx[{i}] = {x_}; global.swy[{i}] = {y_};')
+lines.append(f"global.NBS = {NBS};")
+for i, r_ in enumerate(bars):
+    if r_:
+        lines.append(f'global.bsf[{i}] = "{r_[0]}"; global.bsx[{i}] = {r_[1]};')
+    else:
+        lines.append(f'global.bsf[{i}] = ""; global.bsx[{i}] = 0;')
+lines.append(f"global.NSPARK_IMG = {len(SPARK_SIZES)};")
+for k_, v_ in B.items():
     lines.append(f"global.{k_} = {v_};")
+lines.append(f"global.D = {D}; global.TSEG = {TSEG};")
 with open(os.path.join(BASE, "trace_data.script"), "w") as fh:
     fh.write("\n".join(lines) + "\n")
-# geometry for the dashboard interlude (same layout as the boot splash)
-def cum(pts):
-    out, acc = [0.0], 0.0
-    for i in range(1, len(pts)):
-        acc += math.dist(pts[i - 1], pts[i]); out.append(round(acc, 1))
-    return out
-inter = dict(
-    traces=[dict(p=tm["pts"], s=cum(tm["pts"]), L=round(tm["L"], 1), t0=round(tm["t0"], 3), v=round(tm["v"])) for tm in trace_meta],
-    maze=maze_lines, vias=maze_vias, dots=maze_dots,
-    logo=[LOGO_X0, LOGO_Y0, lw, LOGO_H], glow=[LOGO_X0 - GPAD, LOGO_Y0 - GPAD, lw + 2 * GPAD, LOGO_H + 2 * GPAD],
-    text=[TEXT_X, TEXT_Y, TEXT_W, TEXT_H],
-    text2=[CX - TEXT2_W // 2, TEXT_Y, TEXT2_W, TEXT2_H])
-with open(os.path.join(BASE, "interlude_data.json"), "w") as fh:
-    json.dump(inter, fh, separators=(",", ":"))
-print("traces:", len(trace_meta), "chunks:", chunk_id)
+print("lanes:", len(lanes), "chunks:", cid, "files:", len(os.listdir(OUT)))

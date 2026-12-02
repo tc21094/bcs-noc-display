@@ -8,7 +8,7 @@
 #
 #  What it does
 #    1. Installs the Broadcom Wi-Fi driver (if a Broadcom card is present)
-#    2. Installs the animated BCS NOC boot splash and 4K desktop wallpaper
+#    2. Installs the animated BCS NOC boot splash, a matching boot menu theme and 4K desktop wallpaper
 #    3. With --url: sets the mini up as a fullscreen dashboard kiosk that the
 #       'noc' command can control remotely (kiosk stop/start/url/reboot ...)
 #
@@ -181,9 +181,39 @@ if [[ $DO_SPLASH -eq 1 ]]; then
   ok "Set as default boot theme"
 
   # make sure the kernel is told to show a splash
+  NEED_GRUB=0
   if [[ -f /etc/default/grub ]] && ! grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=.*\bsplash\b' /etc/default/grub; then
     sed -i -E 's/^(GRUB_CMDLINE_LINUX_DEFAULT=")/\1quiet splash /' /etc/default/grub
-    update-grub >/dev/null 2>&1 && ok "Added 'quiet splash' to the boot options" || warn "update-grub failed"
+    ok "Added 'quiet splash' to the boot options"
+    NEED_GRUB=1
+  fi
+
+  # the boot menu (GRUB) to match: the splash's picture on black, the menu under the lettering
+  if [[ -d "$WORK/grub" && -f /etc/default/grub ]]; then
+    GT=/boot/grub/themes/bcs-noc
+    rm -rf "$GT"; mkdir -p "$GT"
+    cp -r "$WORK/grub/." "$GT/"
+    chmod -R a+rX "$GT"
+    mkdir -p /etc/default/grub.d
+    NEWCFG="# written by the BCS NOC installer: the BCS NOC boot menu
+GRUB_THEME=\"$GT/theme.txt\"
+GRUB_GFXMODE=\"1920x1080,auto\"
+GRUB_TERMINAL_OUTPUT=\"gfxterm\"
+unset GRUB_TERMINAL"
+    if [[ "$(cat /etc/default/grub.d/90-bcs-noc.cfg 2>/dev/null)" != "$NEWCFG" ]]; then
+      printf '%s\n' "$NEWCFG" > /etc/default/grub.d/90-bcs-noc.cfg
+    fi
+    NEED_GRUB=1                                   # (the theme files may have changed)
+    ok "Boot menu theme installed"
+    STYLE=$(bash -c '. /etc/default/grub; for f in /etc/default/grub.d/*.cfg; do . "$f"; done 2>/dev/null; echo "${GRUB_TIMEOUT_STYLE:-menu} ${GRUB_TIMEOUT:-5}"')
+    if [[ $STYLE == hidden* || $STYLE == *" 0" ]]; then
+      echo "    (the boot menu is set to stay hidden here, so you'll only see it if you tap Esc while the"
+      echo "     display starts up; to show it for a few seconds each boot: GRUB_TIMEOUT_STYLE=menu and"
+      echo "     GRUB_TIMEOUT=3 in /etc/default/grub, then sudo update-grub)"
+    fi
+  fi
+  if [[ $NEED_GRUB -eq 1 ]]; then
+    update-grub >/dev/null 2>&1 && ok "Boot menu updated" || warn "update-grub failed"
   fi
 
   echo "    rebuilding initramfs (takes a minute)..."
