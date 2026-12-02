@@ -33,8 +33,8 @@
 #   kiosk tv on | off       switch the TV now (until the schedule next switches it); 'kiosk tv auto' to undo
 #   kiosk tv test           TV off for 10 seconds, then on again
 #   kiosk tv method auto|cec|cec-usb|screen|custom      kiosk tv command on|off 'COMMAND'
-#   kiosk room [on|off]     room-aware dimming: dim when nobody's been in the room a while (camera display decides)
-#   kiosk room after MIN | action dim|tvoff | sensitivity low|normal|high
+#   kiosk room [on|off]     room-aware: nobody around a while = the blanket, then dim (camera display decides)
+#   kiosk room after MIN | blanket MIN|off | action dim|tvoff | sensitivity low|normal|high
 #   kiosk gestures [on|off] camera gestures on this display (installed with --gestures)
 #   kiosk gestures preview [off]   show what the camera sees, in a corner (10 minutes)
 #   kiosk gestures range M  act on hands up to M metres from the camera (default 2.8)
@@ -408,11 +408,17 @@ case "${1:-status}" in
     rset() { mkdir -p "$GDIR"; touch "$RSET"; grep -v "^$1=" "$RSET" >"$RSET.new" 2>/dev/null; echo "$1=$2" >>"$RSET.new"; mv "$RSET.new" "$RSET"; }
     rget() { v=$(sed -n "s/^$1=//p" "$RSET" 2>/dev/null | tail -1); echo "${v:-$2}"; }
     case "${2:-status}" in
-      on)  rset enabled yes; echo "$HOST: room-aware dimming on (after $(rget after 15) min with nobody around: $(rget action dim))" ;;
+      on)  rset enabled yes; B=$(rget blanket 8)
+           echo "$HOST: room-aware dimming on (after $(rget after 15) min with nobody around: $([[ $B == 0 ]] || echo "the blanket for $B min, then ")$(rget action dim))" ;;
       off) rset enabled no; echo "$HOST: room-aware dimming off" ;;
       after)
         [[ ${3:-} =~ ^[0-9]+$ && ${3} -ge 1 ]] || { echo "usage: kiosk room after MINUTES"; exit 1; }
-        rset after "$3"; echo "$HOST: dims after $3 min with nobody around" ;;
+        rset after "$3"; echo "$HOST: reacts after $3 min with nobody around" ;;
+      blanket)
+        [[ ${3:-} =~ ^([0-9]+|off)$ ]] || { echo "usage: kiosk room blanket MINUTES|off"; exit 1; }
+        V=${3/off/0}; rset blanket "$V"
+        if [[ $V == 0 ]]; then echo "$HOST: an empty room goes straight to $(rget action dim) (no blanket first)"
+        else echo "$HOST: an empty room gets the blanket for $V min, then $(rget action dim)"; fi ;;
       action)
         [[ ${3:-} =~ ^(dim|tvoff)$ ]] || { echo "usage: kiosk room action dim|tvoff"; exit 1; }
         rset action "$3"; echo "$HOST: when the room is empty: $([[ $3 == dim ]] && echo 'dim the screen' || echo 'turn the TV off')" ;;
@@ -423,14 +429,16 @@ case "${1:-status}" in
       status)
         st=$(cat "$GDIR/room-status" 2>/dev/null); read -r state ago <<<"$st"
         if [[ $(rget enabled no) != yes ]]; then echo "off ('kiosk room on')"; exit 0; fi
-        msg="on: after $(rget after 15) min with nobody around, $([[ $(rget action dim) == dim ]] && echo dim || echo 'TV off')"
+        B=$(rget blanket 8)
+        msg="on: after $(rget after 15) min with nobody around, $([[ $B == 0 ]] || echo "the blanket for $B min, then ")$([[ $(rget action dim) == dim ]] && echo dim || echo 'TV off')"
         case "$state" in
+          blanket)  msg="$msg - EMPTY now (blanket up)" ;;
           empty)    msg="$msg - EMPTY now" ;;
           occupied) msg="$msg - someone's here" ;;
         esac
         [[ ${ago:-} =~ ^[0-9]+$ ]] && msg="$msg (last movement $ago s ago, seen by this display's camera)"
         echo "$msg"; exit 0 ;;
-      *) echo "usage: kiosk room [on|off|status|after MINUTES|action dim|tvoff|sensitivity low|normal|high]"; exit 1 ;;
+      *) echo "usage: kiosk room [on|off|status|after MINUTES|blanket MINUTES|off|action dim|tvoff|sensitivity low|normal|high]"; exit 1 ;;
     esac
     if running; then signal_kiosk HUP; fi ;;
   gestures)

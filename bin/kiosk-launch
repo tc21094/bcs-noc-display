@@ -199,7 +199,7 @@ def tv_module():
 
 
 def room_settings():
-    r = {"enabled": "no", "after": "15", "action": "dim"}
+    r = {"enabled": "no", "after": "15", "action": "dim", "blanket": "8"}
     for line in read(ROOM_FILE).splitlines():
         k, _, v = line.partition("=")
         if k.strip():
@@ -208,6 +208,10 @@ def room_settings():
         r["after"] = max(1.0, float(r["after"]))
     except ValueError:
         r["after"] = 15.0
+    try:                                                # minutes of blanket before it dims (0/off: dim straight away)
+        r["blanket"] = max(0.0, float(r["blanket"]))
+    except ValueError:
+        r["blanket"] = 0.0
     r["on"] = r["enabled"] == "yes"
     return r
 
@@ -710,7 +714,7 @@ def main():
 
     # ---- camera gestures (bcs-gesture sends its state here; nothing arrives if it isn't running)
     room = {"seen": time.time(), "empty": False, "t": 0, "cam_t": 0, "sent": 0, "sent_empty": None,
-            "now_empty": False, "dim": None, "tick": 0}
+            "now_empty": False, "dim": None, "tick": 0, "empty_since": 0, "stage": "occupied", "blanket": False}
     tvs = {"applied": None, "busy": False, "why": "", "tick": 0, "sched_text": None, "sched": [], "failed": 0}
     try:                                                        # what we last told the TV (survives our own restarts)
         if time.time() - os.path.getmtime(TV_STATUS) < 3600:
@@ -1150,7 +1154,7 @@ def main():
     def sync_page():
         """Keep the corner agent installed and the blanket in the state we want (survives reloads)."""
         nonlocal blanket_shown, theme_shown
-        want = blanket_wanted()
+        want = blanket_wanted() or room["blanket"]       # (the room's blanket goes over the open dashboards: no restart)
         theme = blanket_theme() if want else None
         if theme == "auto":
             theme = season_theme()                      # (switches over by itself when the season changes)
@@ -1197,8 +1201,29 @@ def main():
             if empty != room["now_empty"]:
                 log("room: " + (f"empty (nobody seen for {rs['after']:g} min)" if empty else "someone's here"))
             room["now_empty"], room["known"] = empty, known
+            if empty:
+                room["empty_since"] = now
             tvs["tick"] = 0                                     # (the TV may need to follow)
-        dim = bool(rs["on"] and rs["action"] == "dim" and empty and tvs["applied"] is not False)
+        # an empty room: first the blanket for a while, then dim (or the TV off); someone walks in: dashboards
+        if not empty:
+            stage = "occupied"
+        elif rs["blanket"] and now - room["empty_since"] < rs["blanket"] * 60:
+            stage = "blanket"
+        else:
+            stage = "away"
+        if stage != room["stage"]:
+            log({"occupied": "room: back to the dashboards", "blanket": f"room: blanket for {rs['blanket']:g} min, then " +
+                 ("dim" if rs["action"] == "dim" else "TV off"), "away": "room: " + ("dimming" if rs["action"] == "dim" else "TV off")}[stage])
+            room["stage"] = stage
+            tvs["tick"] = 0
+        bl = stage == "blanket" and not blanket_mode and not airplay_live() and tvs["applied"] is not False
+        if bl != room["blanket"]:
+            room["blanket"] = bl
+            try:
+                sync_page()                                     # up (or away) now, not at the next sync
+            except Exception as e:
+                log("room blanket:", e)
+        dim = bool(rs["on"] and rs["action"] == "dim" and stage == "away" and tvs["applied"] is not False)
         if dim != room["dim"] or (rs["on"] and now - room["tick"] > 2):
             room["tick"] = now
             try:
@@ -1208,7 +1233,7 @@ def main():
                 pass
         try:
             with open(ROOM_STATUS, "w") as f:
-                f.write(("off" if not rs["on"] else ("empty" if empty else "occupied")) +
+                f.write(("off" if not rs["on"] else {"occupied": "occupied", "blanket": "blanket", "away": "empty"}[stage]) +
                         (f" {int(now - room['seen'])}" if now - room["cam_t"] < 30 else " -") + "\n")
         except OSError:
             pass
@@ -1235,7 +1260,7 @@ def main():
         elif not mod.scheduled_on(tvs["sched"], now):
             occupied = rs["on"] and not room["now_empty"] and (now - room["cam_t"] < 30 or now - room["t"] < 120)
             want, why = (True, "outside the schedule, but someone's in the room") if occupied else (False, "outside the schedule")
-        elif rs["on"] and rs["action"] == "tvoff" and room["now_empty"]:
+        elif rs["on"] and rs["action"] == "tvoff" and room["stage"] == "away":
             want, why = False, "the room is empty"
         else:
             want, why = True, "on the schedule" if tvs["sched"] else "on"
@@ -1308,7 +1333,7 @@ def main():
                 elif time.time() > guest["until"]:
                     end_guest("time's up")
             # rotation (paused while the blanket or an interlude is up)
-            elif len(tabs) > 1 and not blanket_mode and not airplay_live():   # hold still under an AirPlay picture
+            elif len(tabs) > 1 and not blanket_mode and not room["blanket"] and not airplay_live():   # hold still under an AirPlay picture
                 i = wanted_tab()
                 if tabs[i]["tid"] != dt.active and not dt.evaluate("!!window.__bcsInterlude", timeout=5):
                     show(i)
@@ -1491,7 +1516,7 @@ def main():
         mins, secs = interlude_setting()
         if "play" in pending:
             pending.discard("play")
-            if not blanket_mode:
+            if not blanket_mode and not room["blanket"]:
                 play(secs)
             continue
         # scheduled: on clock boundaries (e.g. :00 and :30) so every display plays together;
@@ -1502,7 +1527,7 @@ def main():
                 last_slot, last_mins = slot, mins     # new schedule: wait for the next boundary
             elif slot != last_slot:
                 last_slot = slot
-                if not blanket_mode and not airplay_live():
+                if not blanket_mode and not room["blanket"] and not airplay_live():
                     play(secs)
     sys.exit(chrome.returncode or 0)
 

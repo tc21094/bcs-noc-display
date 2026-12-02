@@ -72,7 +72,7 @@ noc rotate every 5      # rotate dashboards every 5 minutes, with a fade
 noc disable 3           # keep display 3 off, even across reboots (noc enable 3 to undo)
 noc reboot              # reboot all (asks first; the display you run it on goes last)
 noc tv schedule "Mon-Fri 06:30-18:00"   # TVs off at night and on weekends
-noc room on             # dim the wall when nobody's around; wake it when someone walks in
+noc room on             # nobody around: the blanket, then dim; someone walks in: dashboards
 noc run all 'uptime'    # run any command everywhere
 noc ssh 1               # shell on display 1
 noc update              # re-run this installer on every display (asks for sudo password)
@@ -281,12 +281,13 @@ The camera on the center TV can tell when nobody's around, and the whole wall re
 ```bash
 noc room on                # turn it on (on every display)
 noc room after 20          # minutes with nobody around before it acts (default 15)
+noc room blanket 8         # first put the blanket up for this many minutes, then dim (default 8; 'off' = dim right away)
 noc room action dim        # dim the screens (default), or: noc room action tvoff
 noc room sensitivity low   # if it wakes for nothing (or 'high' if it misses people)
 noc room                   # what it's doing
 ```
 
-When nobody has moved in view of the camera for that long, every screen fades to nearly black (or the TVs turn off), with a small "the wall wakes up when someone comes in" line. As soon as someone walks in or raises a hand, everything comes back.
+When nobody has moved in view of the camera for that long, the blanket comes up on every screen (this season's: the holiday or Thanksgiving show when it's that time of year). It goes over the open dashboards, so nothing restarts. After the blanket minutes, every screen fades to nearly black (or the TVs turn off), with a small "the wall wakes up when someone comes in" line. As soon as someone walks in or raises a hand, at either stage, the dashboards come straight back. Rotation and the interlude hold while the room's blanket is up.
 
 With a TV schedule, it also works the other way: outside the scheduled hours, someone walking in turns the TVs on, and they go off again once the room has been empty for the same time.
 
