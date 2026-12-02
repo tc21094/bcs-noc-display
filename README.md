@@ -145,7 +145,11 @@ noc wall                       # tell each display where it sits, left to right
 
 With `auto` the blanket switches over by itself the day after Thanksgiving, even while it's up.
 
+Both shows are painted as a real night: a deep sky fading to a hazy horizon, stars (a few twinkle), a faint Milky Way running across the whole wall, the moon with its halo (cold and white over the camper for the holidays, a harvest moon for Thanksgiving) and a distant tree line in two layers fading into the haze - snowy firs, or bare trees and a far-off farmhouse light. The people are drawn with shading and moonlight from the upper left, knees and elbows that bend, faces, and soft shadows on the ground; their feet stay planted as they walk instead of sliding. Falls are physical (things tip over, slam down, bounce and settle), the snowman's head flies off under gravity and bounces in the snow, snowflakes fall at three depths (big soft ones right in front of the lens) and ride the gusts, leaves glide side to side and stall like real falling leaves (some tumble) and lag behind the wind, windows, porch lights, bulbs and the fryer fire glow and throw light on the ground, and the snow catches glints of moonlight.
+
 **Holiday**
+
+![Holiday blanket](docs/holiday-blanket.png)
 
 Same scene, plus:
 
@@ -357,4 +361,4 @@ Without `--url` it keeps the dashboards the display already has. If the display 
 cd src && ./make_installer.sh   # writes ../install.sh
 ```
 
-Recordings: `docs/bcs-noc-boot-preview.mp4` (boot splash), `docs/bcs-noc-interlude-preview.mp4`, `docs/bcs-blanket-preview.mp4`, `docs/bcs-holiday-blanket-preview.mp4` (two displays side by side). Orbitron font: SIL Open Font License.
+Recordings: `docs/bcs-noc-boot-preview.mp4` (boot splash), `docs/bcs-noc-interlude-preview.mp4`, `docs/bcs-blanket-preview.mp4`, `docs/bcs-holiday-blanket-preview.mp4` (two displays side by side; drawn before the night-sky and shading update - `docs/holiday-blanket.png` shows the current look). Orbitron font: SIL Open Font License.
