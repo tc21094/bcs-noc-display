@@ -10,7 +10,7 @@ Built for a busy room: nothing happens until someone *wakes* it by holding an op
 facing the camera, still, for a second, close enough to the camera. Hands that pass by, hang at
 someone's side, are far away or are moving never wake it.
 
-  wake            open palm, fingers up, held still ~1 s       -> cursor appears where you are
+  wake            open palm, fingers up and spread, held still ~1.3 s -> cursor appears where you are
   move cursor     move that hand (cursor follows the palm)     -> hover over things on the dashboard
   click           quick pinch and let go (a tap)               -> click what the cursor is on
   zoom            pinch (thumb + index), move up / down        -> zoom in / out at the cursor
@@ -49,7 +49,8 @@ BOOT = base64.b32encode(os.urandom(5)).decode()              # tells kiosk-launc
 # a hand is "close enough" when its palm (wrist to middle knuckle) is at least this fraction of the
 # frame height: ~0.045 is about 2.5-3 m with a typical 1080p webcam. 'range' in the settings file
 # (metres) overrides it.
-DEFAULTS = {"camera": "/dev/video0", "width": "1280", "height": "720", "range": "2.8", "fov": "43", "facing": "no", "motion": "normal"}
+DEFAULTS = {"camera": "/dev/video0", "width": "1280", "height": "720", "range": "2.8", "fov": "43", "facing": "no", "motion": "normal",
+            "wake": "normal"}
 
 
 def log(*a):
@@ -134,6 +135,11 @@ class Hand:
             else:
                 self.ext[name] = dist(p[tip], p[0]) > dist(p[pip], p[0]) * 1.12 and dist(p[tip], p[mcp]) > 0.55 * self.palm
         self.thumb_out = dist(p[4], p[17]) > dist(p[3], p[17]) * 1.03 and dist(p[4], p[5]) > 0.42 * self.palm
+        # how far the fingers fan out (index vs pinky direction): a hand held up on purpose is spread, or has the
+        # thumb out; a relaxed hand someone is talking with tends to have its fingers together
+        fi = math.atan2(p[8][0] - p[5][0], -(p[8][1] - p[5][1])); fp = math.atan2(p[20][0] - p[17][0], -(p[20][1] - p[17][1]))
+        self.fan = abs(math.degrees((fi - fp + math.pi) % (2 * math.pi) - math.pi))
+        self.spread = self.thumb_out or self.fan >= 14
         self.pinch = dist(p[4], p[8]) / self.palm
         # a real pinch has the index reaching out to the thumb; in a fist both are curled in by the palm
         self.reach = dist(p[8], p[0]) > 1.0 * self.palm and dist(p[4], p[0]) > 0.9 * self.palm
@@ -195,6 +201,16 @@ class OneEuro:
 
 # ------------------------------------------------------------------------------------------ engine
 WAKE_HOLD, BLANKET_HOLD, POSE_HOLD = 1.0, 1.5, 1.2
+# How deliberate a hand has to be to wake it ('kiosk gestures wake easy|normal|strict'):
+#  hold   seconds to hold it          open  share of the last ~0.4 s it read as open
+#  drift  palm lengths it may wander during the hold (None: any, as long as each moment is still)
+#  spread fingers fanned or thumb out  edge  ignore hands this close to the picture's left/right edge
+#  facing palm toward the camera        near  how much closer than 'range' it has to be (1 = range)
+WAKE_MODES = {
+    "easy":   dict(hold=1.0, open=0.6, drift=None, spread=False, edge=0.0, facing=False, near=1.0),
+    "normal": dict(hold=1.3, open=0.8, drift=0.6, spread=True, edge=0.06, facing=False, near=1.0),
+    "strict": dict(hold=1.8, open=0.85, drift=0.45, spread=True, edge=0.1, facing=True, near=1.25),
+}
 DRAW_HOLD = 1.5           # a pointing finger held still this long turns drawing on
 HELP_FROM, HELP_HOLD = 0.8, 2.6   # after waking, an open palm kept still: help ring from 0.8 s, the card at 2.6 s
 FIT_AFTER = 6.0           # seconds of use after waking before the cursor speed is fitted to the person's reach
@@ -211,7 +227,12 @@ GRACE = 0.3               # a hold survives a dropped / wobbly frame this long
 
 
 class Engine:
-    def __init__(self, min_palm=0.045, need_facing=False, wall=(1, 1)):
+    def __init__(self, min_palm=0.045, need_facing=False, wall=(1, 1), wake="normal"):
+        self.wm = WAKE_MODES.get(wake, WAKE_MODES["normal"])
+        self.wake_mode = wake if wake in WAKE_MODES else "normal"
+        self.wake_from = None               # where the hand was when this wake hold started (x, y, palm)
+        need_facing = need_facing or self.wm["facing"]
+        min_palm = min_palm * self.wm["near"]
         self.min_palm = min_palm
         self.wall = wall                    # (this display's position, displays on the wall): the cursor spans them all
         self.need_facing = need_facing      # also require the palm (not the back of the hand) toward the camera
@@ -282,6 +303,11 @@ class Engine:
                 po.popleft()
             h.open_frac = sum(1 for _, q in po if q == "open") / len(po)
             h.fist_frac = sum(1 for _, q in po if q == "fist") / len(po)
+            sp_ = tr.setdefault("spread", deque())                  # (smoothed the same way: one odd frame doesn't count)
+            sp_.append((t, h.spread))
+            while sp_ and t - sp_[0][0] > 0.4:
+                sp_.popleft()
+            h.spread_frac = sum(1 for _, q in sp_ if q) / len(sp_)
             while len(tr["hist"]) > 2 and t - tr["hist"][1][0] >= 0.3:
                 tr["hist"].popleft()
             t0, x0, y0 = tr["hist"][0]
@@ -297,8 +323,13 @@ class Engine:
     def checks(self, h, speed):
         """The wake conditions for one hand, in the order the preview shows them."""
         # "open" if it read as open in most of the last ~0.4 s: one odd frame doesn't break the hold
-        c = [("open", getattr(h, "open_frac", 1.0 if h.pose == "open" else 0.0) >= 0.6 and h.pose != "fist"),
+        wm = self.wm
+        c = [("open", getattr(h, "open_frac", 1.0 if h.pose == "open" else 0.0) >= wm["open"] and h.pose != "fist"),
              ("upright", h.upright), ("near", h.palm >= self.min_palm), ("still", speed < STILL)]
+        if wm["spread"]:
+            c.append(("spread", getattr(h, "spread_frac", 1.0 if h.spread else 0.0) >= 0.5))
+        if wm["edge"]:
+            c.append(("in view", wm["edge"] <= h.center[0] <= 1 - wm["edge"]))
         if self.need_facing:
             c.append(("palm", h.facing))
         return c
@@ -416,7 +447,19 @@ class Engine:
         if not self.engaged:
             # WAKE: one calling hand held ~1 s
             one = calling[0] if len(calling) == 1 else None
-            p = self._holding("wake", one is not None and not two and t >= self.cool, t, WAKE_HOLD)
+            # the hand has to stay put for the whole hold (and stay the same size: not someone walking up),
+            # not just be still from moment to moment
+            if one is not None and self.wm["drift"] is not None:
+                w0 = self.wake_from
+                if w0 and (math.hypot(one.center[0] - w0[0], one.center[1] - w0[1]) > self.wm["drift"] * w0[2]
+                           or abs(one.palm - w0[2]) > 0.25 * w0[2]):
+                    self.hold.pop("wake", None)
+                    w0 = None
+                if w0 is None or "wake" not in self.hold:
+                    self.wake_from = (one.center[0], one.center[1], one.palm)
+            elif "wake" not in self.hold:
+                self.wake_from = None
+            p = self._holding("wake", one is not None and not two and t >= self.cool, t, self.wm["hold"])
             if p > 0:
                 hold_out = hold_out or {"k": "wake", "p": round(p, 3)}
             if one is not None and p >= 1:
@@ -827,14 +870,14 @@ def run_camera(sock):
         sys.exit(1)
     import cv2
     s = settings()
-    engine = Engine(min_palm(s), s.get("facing") == "yes", wall_info())
+    engine = Engine(min_palm(s), s.get("facing") == "yes", wall_info(), s.get("wake", "normal"))
     mp, detect, how = make_landmarker(True)
     rec = Recorder()
     motion = Motion(s.get("motion", "normal"))
     cam, t_open, last_prev, fps_t, fps_n, fps, last_n, last_proc = None, 0, 0, time.time(), 0, 0, -1, 0
     t0 = time.monotonic()
     had_camera = False      # a display with no camera at all stays silent (another display's camera may be driving it)
-    log(f"{how}, camera {s['camera']}, acting on hands within ~{s['range']} m, wall {engine.wall}")
+    log(f"{how}, camera {s['camera']}, acting on hands within ~{s['range']} m, waking: {engine.wake_mode}, wall {engine.wall}")
     while True:
         if cam is None or not cam.ok:
             if cam is not None:

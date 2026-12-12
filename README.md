@@ -206,7 +206,7 @@ It installs the hand tracker (about 600 MB) and turns gestures on. Re-running th
 
 | Do this | What happens |
 |---|---|
-| Hold an open palm up, facing the screen, still, for about a second | Wakes it: a cursor appears in the middle of the screen. A ring at the top fills while you hold. |
+| Hold an open palm up, fingers spread, facing the screen, in one spot for about 1.3 seconds | Wakes it: a cursor appears in the middle of the screen. A ring at the top fills while you hold. |
 | ...and keep it still for about 2 more seconds | A **help card** with every gesture. Move your hand to close it. |
 | Move that hand | The cursor follows, across all the displays: move slowly for precise pointing, sweep quickly to cross to the next screen (it speeds up like a mouse). Resting it on something hovers it, so tooltips and highlights show as they would with a mouse. |
 | Quick pinch and let go (a tap) | Click whatever the cursor is on, like a mouse click (a blue ripple shows where) |
@@ -225,7 +225,7 @@ It installs the hand tracker (about 600 MB) and turns gestures on. Re-running th
 
 A thrown dashboard opens in that TV's own browser, so a page that needs a login only shows if that TV is logged in to it as well.
 
-It's built for a room where people walk past the camera: nothing responds until someone holds a raised, open palm still for a second, close to the camera. Hands that are moving, hanging at someone's side, turned sideways, or farther than about 2.8 m are ignored, and once someone has the cursor, another hand passing through doesn't take it. Rotation holds still while someone is using the cursor, and zoom resets when the dashboard changes.
+It's built for a room where people walk past the camera: nothing responds until someone holds a raised, open palm with the fingers spread (or the thumb out) in one spot for about 1.3 seconds, close to the camera. Hands that are moving or drifting, coming closer, hanging at someone's side, turned sideways, held with the fingers together, right at the edge of the picture, or farther than about 2.8 m are ignored, and once someone has the cursor, another hand passing through doesn't take it. Rotation holds still while someone is using the cursor, and zoom resets when the dashboard changes.
 
 A small dot in the top-right corner shows the camera is on: grey while waiting, blue while someone is using it, red with "no camera" if it can't find one.
 
@@ -243,6 +243,17 @@ noc gestures 2 off             # camera off; 'on' to turn it back on
 ```
 
 The cursor reaches the other displays over the same link as the hot corner, so `noc link` must have been run, and `noc list` must be in left-to-right order (`noc wall`).
+
+**If it wakes for hands that weren't meant for it** (or doesn't wake easily enough), set how deliberate the wake has to be, and how far away it listens:
+
+```bash
+noc gestures wake strict   # 1.8 s, palm toward the camera, a step closer (for a busy room)
+noc gestures wake normal   # the default: fingers spread, held in one spot for 1.3 s, not at the edge of the picture
+noc gestures wake easy     # the original rules: any still, open, raised hand for 1 s
+noc gestures range 2.2     # only hands within about 2.2 m (default 2.8)
+```
+
+The range is worked out from the camera's field of view, so a different camera changes it: a camera with a narrower view (many 1080p webcams) makes hands look bigger, so people further back count as "near". If you swap cameras and it starts reacting to people across the room, lower the range. The preview's "near" check (green or red under each hand) shows where the line falls.
 
 **How it recognises an open hand.** It uses Google's trained gesture classifier (it knows an open palm, a fist, a V and a pointing finger from a large set of real hands) together with its own check of which fingers are straight, measured in 3D so a hand tipped toward the camera still counts. It needs the hand to read as open for most of about half a second, so one bad frame doesn't spoil a hold. In the preview, each hand shows what it was read as, the classifier's verdict and confidence, which fingers it sees straight (I M R P, green), and the wake checks.
 

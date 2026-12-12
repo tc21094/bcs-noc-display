@@ -83,11 +83,38 @@ check("fist does not wake", "wake" not in ev, str(ev))
 _, _, ev = run([(0.7, still(pose="open")), (0.5, nothing), (0.7, still(pose="open"))])
 check("two short holds do not add up to a wake", "wake" not in ev, str(ev))
 
+# --- casual hands the default ('normal') wake ignores, that 'easy' (the old rules) would take
+_, _, ev = run([(3, lambda t: [hand("open", x=0.5 + 0.12 * t, y=0.5)])])                 # drifting slowly the whole time
+check("an open hand drifting slowly across does not wake", "wake" not in ev, str(ev))
+_, _, ev = run([(3, lambda t: [hand("open", x=0.5 + 0.12 * t, y=0.5)])], bg.Engine(0.045, wake="easy"))
+check("(the same drift wakes with wake=easy)", "wake" in ev, str(ev))
+_, _, ev = run([(3, lambda t: [hand("open", x=0.5, y=0.5, palm=0.06 + 0.03 * t)])])      # someone walking up, hand raised
+check("a raised hand coming closer does not wake until it stops", "wake" not in ev, str(ev))
+_, _, ev = run([(3, still(pose="open", x=0.97))])
+check("a hand at the very edge of the picture does not wake", "wake" not in ev, str(ev))
+def together(**k):                                   # fingers held together, thumb tucked: a relaxed hand, not a "hi"
+    d = hand("open", **k)
+    p = d["pts"]
+    for tip, mcp in ((8, 5), (20, 17)):
+        mx, my = p[mcp]; tx, ty = p[tip]; L = math.hypot(tx - mx, ty - my)
+        p[tip] = [mx, my - L]; p[tip - 1] = [mx, my - L * 0.75]; p[tip - 2] = [mx, my - L * 0.45]
+    w0 = p[0]; p[4] = [p[5][0] + 0.2 * (w0[0] - p[5][0]), p[5][1] + 0.2 * (w0[1] - p[5][1])]; p[3] = [p[5][0] + 0.4 * (w0[0] - p[5][0]), p[5][1] + 0.4 * (w0[1] - p[5][1])]
+    d["world"] = None
+    return d
+check("fingers together and thumb tucked is not 'spread'", not H(together()).spread, f"fan {H(together()).fan:.0f}")
+check("a normal open palm is 'spread'", H(hand("open")).spread)
+_, _, ev = run([(3, lambda t: [together()])])
+check("a relaxed hand with fingers together does not wake", "wake" not in ev, str(ev))
+_, _, ev = run([(3, still(pose="open", facing=False))], bg.Engine(0.045, wake="strict"))
+check("wake=strict also needs the palm toward the camera", "wake" not in ev, str(ev))
+_, st, ev = run([(2.5, still(pose="open", x=0.5, palm=0.1))], bg.Engine(0.045, wake="strict"))
+check("wake=strict wakes on a deliberate palm, after ~1.8 s", "wake" in ev and 1.75 <= next(i for i, s in enumerate(st) if s["on"]) / FPS <= 2.1, str(ev))
+
 # --- wake, cursor
-eng, st, ev = run([(1.3, still(pose="open", x=0.9, y=0.5, palm=0.1))])
+eng, st, ev = run([(1.7, still(pose="open", x=0.9, y=0.5, palm=0.1))])
 check("held open palm wakes", ev == ["wake"] and st[-1]["on"], str(ev))
 wake_at = next(i for i, s in enumerate(st) if s["on"]) / FPS
-check("wake takes about a second", 0.95 <= wake_at <= 1.3, f"{wake_at:.2f} s")
+check("wake takes about 1.3 s", 1.25 <= wake_at <= 1.6, f"{wake_at:.2f} s")
 
 # --- real-world noise: a small far hand jitters a few pixels a frame; the tracker drops a frame now and then
 import random
@@ -177,17 +204,17 @@ eng2, st, ev = run([(1.0, still(pose="open")), (0.5, nothing), (1.0, still(pose=
 check("nothing happens without waking first", ev == [], str(ev))
 
 # --- blanket: both palms
-_, st, ev = run([(2.0, lambda t: [hand("open", x=0.6, palm=0.1), hand("open", x=1.2, palm=0.1, handed="Left")])])
+_, st, ev = run([(2.0, lambda t: [hand("open", x=0.35, palm=0.1), hand("open", x=0.75, palm=0.1, handed="Left")])])
 check("both palms held = blanket", ev.count("blanket") == 1 and "wake" not in ev, str(ev))
 check("blanket hold shows progress", any(s["hold"] and s["hold"]["k"] == "blanket" for s in st))
 _, st, ev = run([(2.0, lambda t: [hand("open", x=0.6 + 0.3 * t, palm=0.1), hand("open", x=1.2 + 0.3 * t, palm=0.1, handed="Left")])])
 check("two palms moving do not toggle the blanket", "blanket" not in ev, str(ev))
-_, st, ev = run([(2.0, lambda t: [hand("open", x=0.6, palm=0.1), hand("open", x=1.2, palm=0.03, handed="Left")])])
+_, st, ev = run([(2.0, lambda t: [hand("open", x=0.35, palm=0.1), hand("open", x=0.75, palm=0.03, handed="Left")])])
 check("one near + one far palm is not the blanket gesture", "blanket" not in ev, str(ev))
 
 # --- one camera, three displays: the cursor starts on the camera's display and sweeps across
 eng = bg.Engine(0.045, wall=(2, 3))
-eng, st, ev = run([(1.3, still(pose="open", x=0.9, y=0.5))], eng)
+eng, st, ev = run([(1.7, still(pose="open", x=0.9, y=0.5))], eng)
 check("on a 3-display wall the cursor starts on the camera's (middle) display", st[-1]["on"] and abs(st[-1]["x"] - 1.5) < 0.02, f"x={st[-1]['x']}")
 eng, st, ev = run([(0.4, lambda t: [hand("point", x=0.9 + 0.75 * t, y=0.5)]), (0.4, still(pose="point", x=1.2, y=0.5))], eng)
 check("a quick sweep right reaches the right-hand display", st[-1]["x"] > 2.0 and "next" not in ev and "prev" not in ev, f"x={st[-1]['x']} {ev}")
@@ -202,7 +229,7 @@ check("cursor never leaves the wall", all(0 <= s_["x"] < 3 for s_ in st))
 check("thumbs up is recognised", H(hand("thumb")).pose == "thumb", H(hand("thumb")).pose)
 check("a plain fist is not a thumbs up", H(hand("fist")).pose == "fist")
 eng = bg.Engine(0.045)
-eng, st, ev = run([(1.3, still(pose="open")), (2.2, still(pose="thumb"))], eng)
+eng, st, ev = run([(1.7, still(pose="open")), (2.2, still(pose="thumb"))], eng)
 check("thumbs up held = spotlight on", "spot_on" in ev and st[-1]["spot"], str(ev))
 check("spotlight hold shows a ring", any(s_["hold"] and s_["hold"]["k"] == "spot" for s_ in st))
 eng, st, ev = run([(0.5, still(pose="open")), (2.2, still(pose="thumb"))], eng)
@@ -211,7 +238,7 @@ eng, st, ev = run([(1.6, still(pose="thumb")), (3.5, nothing)], eng)
 check("spotlight goes off when the hand leaves", not st[-1]["spot"] and "spot_off" in ev, str(ev))
 
 # --- help card: right after waking, keep the open palm still
-eng, st, ev = run([(1.0 + 3.0, still(pose="open"))])
+eng, st, ev = run([(1.4 + 3.0, still(pose="open"))])
 check("open palm kept still after waking = help card", "help" in ev and st[-1]["help"], str(ev))
 check("help ring shows on the way", any(s_["hold"] and s_["hold"]["k"] == "help" for s_ in st))
 eng, st, ev = run([(0.6, lambda t: [hand("open", x=0.9 + 0.5 * t)]), (0.5, still(pose="open", x=1.2))], eng)
@@ -219,13 +246,13 @@ check("moving the hand closes the help card", not st[-1]["help"])
 eng = bg.Engine(0.045)
 eng, st, ev = run([(1.05, still(pose="open")), (0.5, lambda t: [hand("open", x=0.9 + 0.3 * t)]), (3.0, still(pose="open", x=1.05))], eng)
 check("no help card once you've started moving", "help" not in ev, str(ev))
-eng, st, ev = run([(1.3, still(pose="open")), (0.8, still(pose="point"))])
+eng, st, ev = run([(1.7, still(pose="open")), (0.8, still(pose="point"))])
 check("pointing right after waking doesn't bring up help", "help" not in ev, str(ev))
 
 # --- fit: the cursor speed follows each person's reach
 def reach_run(amp):
     e = bg.Engine(0.045, wall=(2, 3))
-    e, st, ev = run([(1.3, still(pose="open")), (7.0, lambda t: [hand("point", x=0.9 + amp * 0.1 * math.sin(t * 2 * math.pi / 3.5), y=0.5)])], e)
+    e, st, ev = run([(1.7, still(pose="open")), (7.0, lambda t: [hand("point", x=0.9 + amp * 0.1 * math.sin(t * 2 * math.pi / 3.5), y=0.5)])], e)
     return e
 small, big, none = reach_run(2.6), reach_run(6.5), reach_run(1.0)
 check("small reach: cursor speeds up", 1.5 <= small.fit[0] <= 1.6, f"fit {small.fit}")
@@ -237,7 +264,7 @@ check("after fitting the same slow move goes further", (small.cx - x0) > 0.1 / 0
 
 # --- throw: a fist flicked sideways sends the dashboard to the next display
 eng = bg.Engine(0.045, wall=(2, 3))
-eng, st, ev = run([(1.3, still(pose="open", x=0.9)), (0.4, still(pose="fist", x=0.9)),
+eng, st, ev = run([(1.7, still(pose="open", x=0.9)), (0.4, still(pose="fist", x=0.9)),
                    (0.25, lambda t: [hand("fist", x=0.9 + 0.27 * t / 0.25)]), (0.8, still(pose="fist", x=1.17))], eng)
 check("fist flick right on the middle display = throw to display 3", "throw:2:3" in ev and "pause" not in ev and "next" not in ev and "prev" not in ev, str(ev))
 check("the cursor goes to display 3 with it", 2.0 <= st[-1]["x"] < 3.0, f"x={st[-1]['x']}")
@@ -245,11 +272,11 @@ eng, st, ev = run([(1.2, still(pose="open", x=1.17)), (0.4, still(pose="fist", x
                    (0.25, lambda t: [hand("fist", x=1.17 - 0.27 * t / 0.25)]), (0.8, still(pose="fist", x=0.9))], eng)
 check("fist flick left = throw back to display 2", "throw:3:2" in ev, str(ev))
 eng = bg.Engine(0.045, wall=(1, 3))
-eng, st, ev = run([(1.3, still(pose="open", x=0.9)), (0.4, still(pose="fist", x=0.9)),
+eng, st, ev = run([(1.7, still(pose="open", x=0.9)), (0.4, still(pose="fist", x=0.9)),
                    (0.25, lambda t: [hand("fist", x=0.9 - 0.27 * t / 0.25)]), (0.5, still(pose="fist", x=0.63))], eng)
 check("throwing off the end of the wall goes nowhere", "throw_none" in ev and not any(e.startswith("throw:") for e in ev), str(ev))
 eng = bg.Engine(0.045, wall=(2, 3))
-eng, st, ev = run([(1.3, still(pose="open", x=0.9)), (2.2, still(pose="fist", x=0.9))], eng)
+eng, st, ev = run([(1.7, still(pose="open", x=0.9)), (2.2, still(pose="fist", x=0.9))], eng)
 check("a fist held still is still pause, not a throw", "pause" in ev and not any(e.startswith("throw") for e in ev), str(ev))
 
 # --- reboot all: both fists up, held, then a countdown that an open hand cancels
@@ -268,7 +295,7 @@ check("no second reboot straight after", "reboot_arm" not in ev, str(ev))
 eng, st, ev = run([(3.3, F2), (1.5, nothing), (1.0, still(pose="open")), (6, nothing)])
 check("an open hand during the countdown cancels it", "reboot_cancel" in ev and "reboot" not in ev, str(ev))
 eng = bg.Engine(0.045)
-eng, st, ev = run([(1.3, still(pose="open")), (0.6, still(pose="fist")),
+eng, st, ev = run([(1.7, still(pose="open")), (0.6, still(pose="fist")),
                    (3.3, lambda t: [hand("fist", x=0.9, palm=0.1), hand("fist", x=0.3, palm=0.1, handed="Left")])], eng)
 check("while using the cursor: a fist then a second fist = reboot, not pause", "pause" not in ev and "reboot_arm" in ev, str(ev))
 _, st, ev = run([(4.0, lambda t: [hand("fist", x=0.6 + 0.3 * t, palm=0.1), hand("fist", x=1.2 + 0.3 * t, palm=0.1, handed="Left")])])

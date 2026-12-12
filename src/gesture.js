@@ -28,7 +28,7 @@
 
   var S = { on: false, x: 0.5, y: 0.5, hold: null, pinch: false, cam: true, t: 0, draw: false, pen: false, spot: false, help: false };
   var spotA = 0, helpA = 0, anim = null, dimT = 0, dimA = 0;   // dim: room-aware dimming (nobody in the room)   // spotlight / help card fade; throw animation {k: out|in, dir, t0}
-  var HELP = [["Open palm, held still", "Wake it up: a cursor appears"], ["Move your hand", "Move the cursor (sweep fast to cross TVs)"],
+  var HELP = [["Open palm, fingers spread, held still", "Wake it up: a cursor appears"], ["Move your hand", "Move the cursor (sweep fast to cross TVs)"],
     ["Quick pinch", "Click"], ["Pinch, then raise / lower", "Zoom (maps zoom themselves)"],
     ["Flick an open hand \u2190 \u2192", "Next / previous dashboard"], ["Flick a fist \u2190 \u2192", "Throw this dashboard to the next TV"],
     ["Fist, held", "Pause / resume rotation"], ["Thumbs up, held", "Spotlight on / off"], ["V (two fingers), held", "Play the interlude"],

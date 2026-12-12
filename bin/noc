@@ -34,7 +34,7 @@
 #   noc room [on|off]                 nobody around a while: the blanket, then dim; someone comes in: dashboards
 #   noc room after MIN | blanket MIN|off | action dim|tvoff | sensitivity low|normal|high
 #   noc gestures [TARGET] [on|off]    camera gestures (display set up with --gestures)
-#   noc gestures [TARGET] preview [off] | range M | camera DEV
+#   noc gestures [TARGET] preview [off] | range M | wake easy|normal|strict | camera DEV
 #   noc airplay [on|off]              AirPlay: the wall as one display (on the middle display unless TARGET)
 #   noc airplay res 540|720|1080|next | mode wall|center | pin NNNN|off|new | name NAME
 #   noc url [TARGET [URL...]]         show URLs, or set a display's dashboard (several = a rotation)
