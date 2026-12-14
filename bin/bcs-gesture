@@ -231,6 +231,7 @@ class Engine:
         self.wm = WAKE_MODES.get(wake, WAKE_MODES["normal"])
         self.wake_mode = wake if wake in WAKE_MODES else "normal"
         self.wake_from = None               # where the hand was when this wake hold started (x, y, palm)
+        self.aspect = 16 / 9                # picture width / height: hand x runs 0..aspect (frame-height units)
         need_facing = need_facing or self.wm["facing"]
         min_palm = min_palm * self.wm["near"]
         self.min_palm = min_palm
@@ -329,7 +330,8 @@ class Engine:
         if wm["spread"]:
             c.append(("spread", getattr(h, "spread_frac", 1.0 if h.spread else 0.0) >= 0.5))
         if wm["edge"]:
-            c.append(("in view", wm["edge"] <= h.center[0] <= 1 - wm["edge"]))
+            # (x is in frame-height units, 0 .. width/height, not 0 .. 1)
+            c.append(("in view", wm["edge"] * self.aspect <= h.center[0] <= (1 - wm["edge"]) * self.aspect))
         if self.need_facing:
             c.append(("palm", h.facing))
         return c
@@ -915,6 +917,7 @@ def run_camera(sock):
         small = cv2.resize(frame, (640, int(640 * h_ / w_)), interpolation=cv2.INTER_AREA)
         img = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
         res = detect(img, int((time.monotonic() - t0) * 1000))
+        engine.aspect = w_ / h_
         hands = hands_from_result(res, w_ / h_)
         now = time.time()
         if hands:

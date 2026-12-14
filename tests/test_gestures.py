@@ -90,8 +90,16 @@ _, _, ev = run([(3, lambda t: [hand("open", x=0.5 + 0.12 * t, y=0.5)])], bg.Engi
 check("(the same drift wakes with wake=easy)", "wake" in ev, str(ev))
 _, _, ev = run([(3, lambda t: [hand("open", x=0.5, y=0.5, palm=0.06 + 0.03 * t)])])      # someone walking up, hand raised
 check("a raised hand coming closer does not wake until it stops", "wake" not in ev, str(ev))
-_, _, ev = run([(3, still(pose="open", x=0.97))])
+_, _, ev = run([(3, still(pose="open", x=1.74))])                                    # (x runs 0 .. 16/9)
 check("a hand at the very edge of the picture does not wake", "wake" not in ev, str(ev))
+_, _, ev = run([(3, still(pose="open", x=0.04))])
+check("...either edge", "wake" not in ev, str(ev))
+for xx in (0.3, 0.89, 1.3, 1.6):                                                         # left, middle, right of the picture
+    _, _, ev = run([(3, still(pose="open", x=xx))])
+    check(f"a palm held up {xx / (16 / 9):.0%} of the way across the picture wakes", "wake" in ev, str(ev))
+for xx in (0.3, 1.45):
+    _, _, ev = run([(3, still(pose="open", x=xx, palm=0.1))], bg.Engine(0.045, wake="strict"))
+    check(f"strict: a palm {xx / (16 / 9):.0%} across wakes", "wake" in ev, str(ev))
 def together(**k):                                   # fingers held together, thumb tucked: a relaxed hand, not a "hi"
     d = hand("open", **k)
     p = d["pts"]
